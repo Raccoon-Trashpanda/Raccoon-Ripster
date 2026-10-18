@@ -2198,7 +2198,11 @@ function _setupAudioEvents() {
   // Media Session — gives lockscreen cover + play/pause/next/prev on mobile.
   if ('mediaSession' in navigator) {
     try {
+      // BBC играет своим <audio id="bbc-audio">: без этой ветки пауза с экрана
+      // блокировки жала pp-audio, а эфир продолжал звучать.
+      const _bbcEl = () => (Preview.mode === 'bbc' ? document.getElementById('bbc-audio') : null);
       navigator.mediaSession.setActionHandler('play',  () => {
+        const b = _bbcEl(); if (b) { if (b.paused) bbcTogglePlay(); return; }
         if (_NA.active) { _naResume(); return; }
         if (_waEnabled() && _WA.curSource) {
           _waResume();
@@ -2208,27 +2212,21 @@ function _setupAudioEvents() {
         }
       });
       navigator.mediaSession.setActionHandler('pause', () => {
+        const b = _bbcEl(); if (b) { if (!b.paused) bbcTogglePlay(); return; }
         if (_NA.active) { _naPause(); return; }
         if (_waEnabled() && _WA.curSource) _waPause(); else audio.pause();
       });
-      navigator.mediaSession.setActionHandler('previoustrack',  () => previewPrev());
-      navigator.mediaSession.setActionHandler('nexttrack',      () => previewNext());
-      navigator.mediaSession.setActionHandler('seekbackward',   (e) => {
-        const offset = (e && e.seekOffset) || 10;
-        if (_NA.active) { _naSeek(Math.max(0, _NA.cur - offset)); return; }
-        if (_waEnabled() && _WA.curSource) { _waSeek(Math.max(0, _waCurrentTime() - offset)); return; }
-        const a = document.getElementById('pp-audio'); if (!a) return;
-        a.currentTime = Math.max(0, a.currentTime - offset);
-      });
-      navigator.mediaSession.setActionHandler('seekforward',    (e) => {
-        const offset = (e && e.seekOffset) || 10;
-        if (_NA.active) { _naSeek(Math.min(_NA.dur, _NA.cur + offset)); return; }
-        if (_waEnabled() && _WA.curSource) { _waSeek(Math.min(_waDuration(), _waCurrentTime() + offset)); return; }
-        const a = document.getElementById('pp-audio'); if (!a) return;
-        a.currentTime = Math.min(a.duration || 0, a.currentTime + offset);
-      });
+      // ⏮/⏭: в миксе с трек-листом — соседний трек внутри микса, иначе — очередь.
+      // Обработчиков seekbackward/seekforward НЕТ намеренно: при них iPhone рисует
+      // «±10 с» вместо ⏮/⏭ (скрин владельца 17.10.2026). Перемотка остаётся
+      // ползунком (seekto).
+      navigator.mediaSession.setActionHandler('previoustrack',  () => { if (!_mediaChapterStep(-1)) previewPrev(); });
+      navigator.mediaSession.setActionHandler('nexttrack',      () => { if (!_mediaChapterStep(1)) previewNext(); });
+      try { navigator.mediaSession.setActionHandler('seekbackward', null); } catch {}
+      try { navigator.mediaSession.setActionHandler('seekforward',  null); } catch {}
       navigator.mediaSession.setActionHandler('seekto',         (e) => {
         if (!e || e.seekTime == null) return;
+        const b = _bbcEl(); if (b) { try { b.currentTime = e.seekTime; } catch {} return; }
         if (_NA.active) { _naSeek(e.seekTime); return; }
         if (_waEnabled() && _WA.curSource) { _waSeek(e.seekTime); return; }
         const a = document.getElementById('pp-audio'); if (!a) return;
@@ -2643,8 +2641,9 @@ async function _playPreviewAt(idx) {
   // `_ppSyncNowPlaying` выше. Второго набора здесь нет намеренно.
   // Update fullscreen player meta (sync UI even if not currently open)
   if (typeof fpSyncMeta === 'function') fpSyncMeta(item);
-  // If the lyrics panel is open, fetch fresh lines for the new track.
-  if (_LRC?.open) { try { fpFetchLyrics?.(); } catch {} }
+  // Текст нового трека: тянем, если панель открыта ИЛИ открыт сам плеер —
+  // тогда кнопка «Текст» сразу честно показывает, есть ли текст у трека.
+  if (_LRC?.open || _FP?.open) { try { fpFetchLyrics?.(); } catch {} }
   // Restore saved playback speed for the new audio element src
   if (_FP && _FP.speed && audio) audio.playbackRate = _FP.speed;
 
@@ -3119,6 +3118,7 @@ function _updateCurrentChapter(curSec) {
   }
   if (idx === Preview._curChap) return;
   Preview._curChap = idx;
+  if (typeof _mediaSessionChapter === 'function') _mediaSessionChapter(idx >= 0 ? chapters[idx] : null);
   // Трек-лист показывает эти же метки под играющим миксом — без этого его
   // подсветка «где мы внутри микса» отставала бы от плеера.
   _pqSyncChapters();
@@ -3136,6 +3136,30 @@ function _updateCurrentChapter(curSec) {
     const a1 = document.getElementById('pp-artist');     if (a1) a1.textContent = label;
     const a2 = document.getElementById('pp-artist-big');  if (a2) a2.textContent = label;
   }
+}
+
+// ⏮/⏭ экрана блокировки внутри микса: соседний трек трек-листа. «Назад» дальше
+// 3 с от начала трека возвращает к его началу — как в обычной очереди. Эфир
+// BBC без трек-листа листается по 30 с (очереди у него нет, иначе кнопки мёртвые).
+// true — шаг сделан здесь; false — пусть работает обычная очередь.
+function _mediaChapterStep(dir) {
+  const chapters = Preview._chapters || [];
+  const bbc = Preview.mode === 'bbc' ? document.getElementById('bbc-audio') : null;
+  if (!chapters.length) {
+    if (!bbc) return false;
+    try { bbc.currentTime = Math.max(0, (bbc.currentTime || 0) + dir * 30); } catch {}
+    return true;
+  }
+  const cur = Preview._curChap;
+  let to = cur + dir;
+  if (dir < 0 && cur >= 0) {
+    const pos = bbc ? bbc.currentTime : (typeof _waCurrentTime === 'function' && _waEnabled() && _WA.curBuffer
+      ? _waCurrentTime() : (document.getElementById('pp-audio')?.currentTime || 0));
+    if (pos - chapters[cur].seconds > 3) to = cur;
+  }
+  if (to < 0 || to >= chapters.length) return true;
+  previewSeekTo(chapters[to].seconds);
+  return true;
 }
 
 function previewSeekTo(seconds) {
@@ -3445,6 +3469,9 @@ function fpOpen() {
   el.setAttribute('aria-hidden', 'false');
   document.body.classList.add('fp-open');
   fpSyncFromState();
+  // Проба текста при открытии плеера — чтобы кнопка «Текст» сразу была честной
+  // (активна только если текст у трека реально есть). Результат кэшируется.
+  try { fpFetchLyrics?.(); } catch {}
   _haptic(8);
   try { _vizStart?.(); } catch {}
 }
@@ -3608,7 +3635,47 @@ function fpSetSleep(minutes) {
 }
 
 // ── Lyrics (LRCLIB) — slide-up panel with synced line scrolling ───────────
-const _LRC = { lines: [], words: [], plain: '', activeIdx: -1, wordKey: '', fetchKey: '', open: false };
+const _LRC = { lines: [], words: [], plain: '', activeIdx: -1, wordKey: '', fetchKey: '', open: false, has: false, lastCur: 0 };
+let _lrcRaf = 0;
+
+function _lrcBtn() { return document.getElementById('fp-lyrics-btn'); }
+
+// Кнопка «Текст» не должна обещать то, чего нет: если у трека текста не нашлось,
+// гасим её (неактивна), чтобы не вводить в заблуждение. На новом треке снова
+// активна, пока проба не докажет обратное.
+function _lrcSetAvail(has) {
+  _LRC.has = !!has;
+  const b = _lrcBtn();
+  if (b) b.classList.toggle('fp-pill--off', !has);
+}
+
+// Текущая позиция (сек) и факт воспроизведения — из любого активного движка.
+function _lrcNowSec() {
+  try { if (_waEnabled() && _WA && _WA.curSource) return _waCurrentTime(); } catch (_) {}
+  try { const v = Preview && Preview._fpsEl; if (v && v.src) return v.currentTime || 0; } catch (_) {}
+  const b = document.getElementById('bbc-audio'); if (b && b.src) return b.currentTime || 0;
+  const a = document.getElementById('pp-audio'); return (a && a.src) ? (a.currentTime || 0) : 0;
+}
+function _lrcPlaying() {
+  try { if (_waEnabled() && _WA && _WA.curSource) return !_waIsPaused(); } catch (_) {}
+  const a = document.getElementById('pp-audio'); if (a && a.src) return !a.paused;
+  const v = Preview && Preview._fpsEl; if (v && v.src) return !v.paused;
+  return false;
+}
+
+// Караоке запаздывало, потому что висело на событии timeupdate (~4 раза/сек).
+// Кадровый цикл обновляет подсветку ~60 раз/сек, пока панель открыта и играет.
+function _lrcStartRaf() {
+  if (_lrcRaf) return;
+  const step = () => {
+    if (!_LRC.open) { _lrcRaf = 0; return; }
+    try { if (_lrcPlaying()) _lrcSyncTick(_lrcNowSec()); } catch (_) {}
+    _lrcRaf = requestAnimationFrame(step);
+  };
+  _lrcRaf = requestAnimationFrame(step);
+}
+function _lrcStopRaf() { if (_lrcRaf) { cancelAnimationFrame(_lrcRaf); _lrcRaf = 0; } }
+
 function fpToggleLyrics() {
   const panel = document.getElementById('fp-lyrics');
   if (!panel) return;
@@ -3617,11 +3684,13 @@ function fpToggleLyrics() {
     panel.style.display = 'block';
     requestAnimationFrame(() => panel.style.transform = 'translateY(0)');
     fpFetchLyrics();
+    _lrcStartRaf();
   } else {
     panel.style.transform = 'translateY(100%)';
     setTimeout(() => { panel.style.display = 'none'; }, 320);
+    _lrcStopRaf();
   }
-  const btn = document.getElementById('fp-lyrics-btn');
+  const btn = _lrcBtn();
   if (btn) btn.classList.toggle('active', _LRC.open);
 }
 async function fpFetchLyrics() {
@@ -3640,7 +3709,11 @@ async function fpFetchLyrics() {
   }
   try {
     const audio = document.getElementById('pp-audio');
-    const dur = audio?.duration && isFinite(audio.duration) ? Math.round(audio.duration) : 0;
+    // Длительность берём из метаданных карточки, если плеер её ещё не знает
+    // (web-audio / gapless отдаёт 0): без длительности защита «±7 сек» в
+    // лестнице отключается, и поиск чаще цепляет чужой трек с похожим именем.
+    let dur = audio?.duration && isFinite(audio.duration) ? Math.round(audio.duration) : 0;
+    if (!dur) { const d = Number(item.duration || item.dur || item.length || 0); if (d > 0) dur = Math.round(d); }
     const params = new URLSearchParams({artist: item.artist, track: item.title});
     if (dur) params.set('duration', String(dur));
     // Точные ключи — важнее строкового поиска. Для локального файла текст лежит
@@ -3674,6 +3747,7 @@ async function fpFetchLyrics() {
     } else {
       if (status) status.textContent = t('p.lrc_none');
     }
+    _lrcSetAvail(_LRC.words.length || _LRC.lines.length || _LRC.plain);
     _renderLrcBody();
   } catch (e) {
     if (status) status.textContent = '✗ ' + e.message;
@@ -3693,16 +3767,19 @@ function _lrcParse(lrc) {
 function _renderLrcBody() {
   const body = document.getElementById('fp-lyrics-body');
   if (!body) return;
+  // Узел обратного отсчёта — всегда первым; показывается только во вступлении
+  // и в длинных паузах, по ходу перемещается к ближайшей будущей строке.
+  const cd = '<div id="lrc-cd" class="lrc-cd" aria-hidden="true"><i></i><i></i><i></i></div>';
   if (_LRC.words.length) {
-    body.innerHTML = _LRC.words.map((ln, i) => {
+    body.innerHTML = cd + _LRC.words.map((ln, i) => {
       const inner = (ln.words || []).map((w, j) =>
         `<span class="lrc-w" data-li="${i}" data-wi="${j}" style="transition:color .12s ease-out">${esc(w.w)}</span>${w.sp ? ' ' : ''}`
       ).join('') || '·';
-      return `<div class="lrc-line" data-i="${i}" style="padding:6px 0;color:rgba(255,255,255,.45);transition:opacity .25s,transform .25s">${inner}</div>`;
+      return `<div class="lrc-line" data-i="${i}" style="padding:7px 0;color:rgba(255,255,255,.4);transition:opacity .2s,transform .2s,font-size .2s">${inner}</div>`;
     }).join('');
   } else if (_LRC.lines.length) {
-    body.innerHTML = _LRC.lines.map((l, i) =>
-      `<div class="lrc-line" data-i="${i}" style="padding:6px 0;transition:opacity .25s,transform .25s,color .25s">${esc(l.text || '·')}</div>`
+    body.innerHTML = cd + _LRC.lines.map((l, i) =>
+      `<div class="lrc-line" data-i="${i}" style="padding:7px 0;color:rgba(255,255,255,.4);transition:opacity .2s,transform .2s,color .2s,font-size .2s">${esc(l.text || '·')}</div>`
     ).join('');
   } else if (_LRC.plain) {
     body.innerHTML = `<div style="white-space:pre-wrap;text-align:left">${esc(_LRC.plain)}</div>`;
@@ -3710,59 +3787,99 @@ function _renderLrcBody() {
     body.innerHTML = '<div style="color:rgba(255,255,255,.35);padding:24px 0">…</div>';
   }
 }
+// Перемотка «теряла» текст: подсветка ползла от старого индекса, а слова строк,
+// мимо которых перемотали, оставались «спетыми» (белыми) — и текст выглядел
+// случайным. Прыжок позиции > 1.2 сек считаем перемоткой и полностью
+// пересобираем подсветку с чистого листа.
+function _lrcSeekReset(cur) {
+  if (Math.abs(cur - (_LRC.lastCur || 0)) > 1.2) { _LRC.activeIdx = -1; _LRC.wordKey = ''; }
+  _LRC.lastCur = cur;
+}
+
+// Обратный отсчёт перед строкой: во вступлении и в длинных паузах показываем
+// три точки у ближайшей будущей строки, они заполняются по мере приближения
+// (как в Apple). Прячем, как только строка зазвучала.
+function _lrcGap(body, idx, cur) {
+  const cd = body.querySelector('#lrc-cd');
+  if (!cd) return;
+  const next = _LRC.lines[idx + 1];
+  const nextStart = next ? next.t : (idx < 0 && _LRC.lines[0] ? _LRC.lines[0].t : null);
+  let show = false, lit = 0;
+  if (nextStart != null) {
+    const gap = nextStart - cur;
+    const bigGap = idx < 0 ? nextStart : (nextStart - (_LRC.lines[idx] ? _LRC.lines[idx].t : 0));
+    if (gap > 0.25 && bigGap > 4) {
+      const LEAD = Math.min(3.0, bigGap);
+      if (gap <= LEAD) { show = true; lit = Math.min(3, Math.floor((1 - gap / LEAD) * 3) + 1); }
+    }
+  }
+  const was = cd.style.display && cd.style.display !== 'none';
+  cd.style.display = show ? 'flex' : 'none';
+  if (show) {
+    const nl = body.querySelector(`.lrc-line[data-i="${idx < 0 ? 0 : idx + 1}"]`);
+    if (nl && cd.nextElementSibling !== nl) nl.before(cd);
+    cd.querySelectorAll('i').forEach((d, i) => d.style.opacity = i < lit ? '1' : '.2');
+    if (!was) { try { cd.scrollIntoView({behavior: 'smooth', block: 'center'}); } catch (_) {} }
+  }
+}
+
 function _lrcSyncTick(currentTime) {
   if (!_LRC.open) return;
   if (_LRC.words.length) { _lrcWordTick(currentTime); return; }
   if (!_LRC.lines.length) return;
+  _lrcSeekReset(currentTime);
   let idx = -1;
   for (let i = 0; i < _LRC.lines.length; i++) {
     if (_LRC.lines[i].t <= currentTime) idx = i; else break;
   }
-  if (idx === _LRC.activeIdx) return;
-  _LRC.activeIdx = idx;
   const body = document.getElementById('fp-lyrics-body');
   if (!body) return;
+  _lrcGap(body, idx, currentTime);
+  if (idx === _LRC.activeIdx) return;
+  _LRC.activeIdx = idx;
   const lines = body.querySelectorAll('.lrc-line');
   lines.forEach((el, i) => {
-    if (i === idx) {
-      el.style.color = '#fff';
-      el.style.fontSize = '18px';
-      el.style.transform = 'scale(1.05)';
-      el.style.opacity = '1';
-      el.scrollIntoView({behavior: 'smooth', block: 'center'});
-    } else {
-      el.style.color = 'rgba(255,255,255,.45)';
-      el.style.fontSize = '15px';
-      el.style.transform = 'scale(1)';
-    }
+    const on = i === idx;
+    el.style.color = on ? '#fff' : 'rgba(255,255,255,.4)';
+    el.style.fontSize = on ? '22px' : '15px';
+    el.style.fontWeight = on ? '700' : '500';
+    el.style.transform = on ? 'scale(1)' : 'scale(.97)';
+    el.style.opacity = on ? '1' : '.5';
+    if (on) el.scrollIntoView({behavior: 'smooth', block: 'center'});
   });
 }
 // Пословное караоке: спетые слова белым, текущее — акцентом, будущие тусклые.
-// Тайминги слов в МС, currentTime в секундах. Строка масштабируется как активная.
+// Тайминги слов в МС, currentTime в секундах. Активная строка крупнее.
 function _lrcWordTick(currentTime) {
   const ms = currentTime * 1000;
+  _lrcSeekReset(currentTime);
   let idx = -1;
   for (let i = 0; i < _LRC.words.length; i++) {
     if ((_LRC.words[i].s || 0) <= ms) idx = i; else break;
   }
   const body = document.getElementById('fp-lyrics-body');
   if (!body) return;
-  // Ключ = активная строка + грубый шаг времени (250мс), чтобы не трогать DOM
-  // на каждый timeupdate без изменений.
-  const key = idx + ':' + Math.floor(ms / 120);
-  if (key === _LRC.wordKey) return;
-  _LRC.wordKey = key;
+  _lrcGap(body, idx, currentTime);
   if (idx !== _LRC.activeIdx) {
-    _LRC.activeIdx = idx;
+    _LRC.activeIdx = idx; _LRC.wordKey = '';
     const lines = body.querySelectorAll('.lrc-line');
     lines.forEach((el, i) => {
       const on = i === idx;
-      el.style.fontSize = on ? '18px' : '15px';
-      el.style.transform = on ? 'scale(1.04)' : 'scale(1)';
-      el.style.opacity = on ? '1' : '.6';
+      el.style.fontSize = on ? '22px' : '15px';
+      el.style.fontWeight = on ? '700' : '500';
+      el.style.transform = on ? 'scale(1)' : 'scale(.96)';
+      el.style.opacity = on ? '1' : '.35';
       if (on) el.scrollIntoView({behavior: 'smooth', block: 'center'});
+      // Слова НЕактивных строк гасим — иначе после перемотки прошлые строки
+      // остаются подсвеченными и текст выглядит случайным.
+      else el.querySelectorAll('.lrc-w').forEach(w => w.style.color = 'rgba(255,255,255,.4)');
     });
   }
+  if (idx < 0) return;
+  // Грубый шаг времени (80мс), чтобы не трогать DOM каждый кадр без изменений.
+  const key = idx + ':' + Math.floor(ms / 80);
+  if (key === _LRC.wordKey) return;
+  _LRC.wordKey = key;
   const active = body.querySelector(`.lrc-line[data-i="${idx}"]`);
   if (!active) return;
   const ws = active.querySelectorAll('.lrc-w');

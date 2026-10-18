@@ -185,6 +185,15 @@ async function restartAppWhenIdle() {
 }
 
 // ── WEBSOCKET ─────────────────────────────────────────────────
+// Reconnect with exponential backoff + jitter: a fixed 2 s meant every client hit the
+// server at the same moment after a restart or a dropped tunnel. Base grows 2 s -> 60 s,
+// jitter +-50%, a successful open resets the counter.
+let _wsRetry = 0;
+function _wsRetryDelayMs() {
+  const base = Math.min(2000 * Math.pow(1.7, _wsRetry), 60000);
+  _wsRetry = Math.min(_wsRetry + 1, 30);
+  return Math.round(base * (0.5 + Math.random()));
+}
 function connectWS() {
   // Сначала гасим предыдущее соединение. Сторож «полумёртвого сокета» ниже
   // вызывает connectWS() напрямую, не закрывая старый ws: если тот на самом
@@ -198,6 +207,7 @@ function connectWS() {
   }
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   ws.onopen = () => {
+    _wsRetry = 0;
     if (_restartPending) {
       _restartPending = false;
       location.reload();
@@ -212,9 +222,9 @@ function connectWS() {
     if (typeof rpHostWsOpen === 'function') { try { rpHostWsOpen(); } catch (e) {} }
   };
   ws.onclose = () => {
-    // A dropped socket is not the same thing as a dead server: we retry every 2s
-    // and normally reconnect on the first try.
-    setTimeout(connectWS, 2000);
+    // A dropped socket is not the same thing as a dead server: first retry in ~2s
+    // (1-3s), then backing off with jitter if the server really is down.
+    setTimeout(connectWS, _wsRetryDelayMs());
   };
   ws.onerror = () => ws.close();
   ws.onmessage = (e) => {

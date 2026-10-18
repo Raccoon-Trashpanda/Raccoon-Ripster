@@ -176,13 +176,13 @@ function _histRender() {
     // у взятшей оттуда же — «вместо X». Обе структурой + переводом по ключу.
     let fbLine = '';
     if(h.status === 'error' && h.resolved_by && h.resolved_by.service){
-      fbLine = ` <span style="color:var(--green)">${esc(t('history.fb_resolved',{origin:(h.service||'?').toUpperCase(), svc:(h.resolved_by.service||'').toUpperCase(), quality:h.resolved_by.quality||''}))}</span>`;
+      fbLine = ` <span style="color:var(--green)">${esc(ti('history.fb_resolved',{origin:(h.service||'?').toUpperCase(), svc:(h.resolved_by.service||'').toUpperCase(), quality:h.resolved_by.quality||''}))}</span>`;
     } else if(h.status === 'done' && h.switched_from){
-      fbLine = ` <span style="color:var(--muted)">${esc(t('history.fb_from',{origin:(h.switched_from||'').toUpperCase()}))}</span>`;
+      fbLine = ` <span style="color:var(--muted)">${esc(ti('history.fb_from',{origin:(h.switched_from||'').toUpperCase()}))}</span>`;
     }
     // Скачано через публичный враппер — не своя учётка, и история говорит прямо.
     if(h.status === 'done' && h.public_wrapper){
-      fbLine += ` <span style="color:var(--orange)">${esc(t('history.public_wrapper',{region:h.public_wrapper}))}</span>`;
+      fbLine += ` <span style="color:var(--orange)">${esc(ti('history.public_wrapper',{region:h.public_wrapper}))}</span>`;
     }
     // Тихое понижение качества, которое страж не дал замолчать.
     if(h.status === 'done' && h.quality_downgraded){

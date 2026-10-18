@@ -136,6 +136,17 @@ def _auth_headers(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _items(j) -> list:
+    """Список из ответа Beatport v4: списковые эндпоинты кладут его в `results`
+    (17.10.2026 — `data` там нет, и треки релиза, «грядущие» и жанры приходили
+    пустыми), поиск — в сам ключ раздела. Принимаем все три формы."""
+    if isinstance(j, list):
+        return j
+    if not isinstance(j, dict):
+        return []
+    return j.get("results") or j.get("data") or []
+
+
 # ── Preview URL helper ─────────────────────────────────────────────────────────
 
 def _preview_url(track: dict) -> str:
@@ -287,7 +298,7 @@ async def beatport_release(release_id: int):
         raise HTTPException(404, imsg("err.release_not_found", "Релиз не найден"))
 
     rel    = r_rel.json()
-    tracks = (r_trk.json().get("data") or []) if r_trk.status_code == 200 else []
+    tracks = _items(r_trk.json()) if r_trk.status_code == 200 else []
     return {
         **_fmt_release(rel),
         "tracks": [_fmt_track(t) for t in tracks],
@@ -318,7 +329,7 @@ async def beatport_upcoming(
         raise HTTPException(502, imsg("err.bp_net", f"Beatport: сетевая ошибка — {e}", e=str(e)))
 
     data  = r.json()
-    items = data.get("data") or []
+    items = _items(data)
     count = data.get("count") or len(items)
     return {
         "type":    "releases",
@@ -342,5 +353,5 @@ async def beatport_genres():
     except httpx.RequestError:
         return {"genres": []}
 
-    items = r.json().get("data") or []
+    items = _items(r.json())
     return {"genres": [{"id": g["id"], "name": g["name"]} for g in items]}

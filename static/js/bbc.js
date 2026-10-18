@@ -445,6 +445,14 @@ async function bbcPlay(pid, vpid, title, artist, art) {
   // Preview.queue, а BBC — вне очереди. Просим плеер перерисоваться: он сам
   // спросит у нас снимок через _bbcFpItem() (см. player.js:fpSyncFromState).
   try { if (typeof fpSyncFromState === 'function') fpSyncFromState(); } catch {}
+  // Экран блокировки / «Пункт управления»: без этого iPhone показывал «Ripster»
+  // с иконкой сайта (BBC играет своим <audio>, мимо _ppSyncNowPlaying). Текущий
+  // трек внутри эфира подставит _updateCurrentChapter, когда придёт трек-лист.
+  try {
+    if (typeof _updateMediaSession === 'function')
+      _updateMediaSession({ title, artist: artist || 'BBC Sounds', label: 'BBC Sounds',
+                            cover: _bbcCover(art, 1000) || '' }, '');
+  } catch {}
   ['pp-fill','pp-fill-big','fp-fill'].forEach(id => { const el = document.getElementById(id); if(el) el.style.width = '0%'; });
   ['pp-cur','pp-cur-big','fp-cur'].forEach(id => { const el = document.getElementById(id); if(el) el.textContent = (id==='pp-cur') ? '0:00.000' : '0:00'; });
   ['pp-dur','pp-dur-big','fp-dur'].forEach(id => { const el = document.getElementById(id); if(el) el.textContent = '0:00'; });
@@ -587,7 +595,7 @@ function _bbcFetch1001(pid, title, artist, dur, cb) {
       const tracks = (res && res.found ? res.tracks : []) || [];
       const chapters = tracks
         .filter(t => t.seconds != null && !t.is_with)
-        .map(t => ({ seconds: t.seconds,
+        .map(t => ({ seconds: t.seconds, artist: t.artist || '', title: t.title || '',
                      label: (t.artist ? t.artist + ' — ' : '') + (t.title || '') }))
         .filter(c => c.label);
       const r = { found: !!(res && res.found), tracks, chapters, url: res?.url,

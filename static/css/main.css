@@ -434,10 +434,12 @@ body{height:100%;margin:0}
    <nav>, и виджетам дока некуда было встать: при низком окне они ложились на
    пункты меню (замечание владельца 24.09.2026 — «нихера не видно»). */
 .sidebar{background:var(--sidebar-bg);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden;padding:0;gap:0;min-height:0}
-.nav-scroll{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:2px;overflow-y:auto;overflow-x:hidden;padding:12px 10px 0;scrollbar-width:thin}
-/* padding-bottom:0 — вторая половина той же щели: нижний отступ панели входит
-   в прокручиваемую область, и меню проползало через него ПОД закреплённым
-   доком. Док сам прижат к самому низу, поэтому отступ там больше не нужен.
+.nav-scroll{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:2px;overflow-y:auto;overflow-x:hidden;padding:12px 10px 16px;scrollbar-width:thin}
+/* padding-bottom:16px — запас, чтобы ПОСЛЕДНИЙ пункт («Бот») не прижимался
+   к самому краю и всегда докручивался (жалоба владельца 17.10.2026: «не вижу
+   строчку бот, не докручивается»). Налезания на закреплённый док нет: при
+   видимом плеере `.sidebar` получает padding-bottom:72px (ниже), и прокручиваемая
+   область заканчивается ВЫШЕ дока — проверено headless на окне 600px.
    Мобильное правило (ниже, 700px) свой padding-bottom задаёт отдельно. */
 /* .main — defined in MAIN CONTENT section below with position:relative */
 
@@ -520,7 +522,18 @@ html[data-theme="neon"] .stab.active{box-shadow:inset 0 0 0 1px var(--red2),0 4p
 .view-header{padding:22px 28px 16px;flex-shrink:0;border-bottom:1px solid var(--border)}
 .view-title{font-family:var(--display);font-size:22px;font-weight:800;letter-spacing:-.5px}
 .view-sub{font-size:12px;color:var(--muted);margin-top:3px}
-.view-body{flex:1 1 auto;overflow-y:auto;padding:20px 28px;min-height:0;scrollbar-width:thin;scrollbar-color:var(--sb-thumb) transparent}
+/* scrollbar-gutter:stable — всегда резервируем место под вертикальный
+   скроллбар. Без него появление/исчезновение полосы при дозагрузке релизов
+   меняло ширину области, и сетка карточек (auto-fill minmax) пересчитывала
+   колонки — карточки «бегали» по горизонтали. */
+.view-body{flex:1 1 auto;overflow-y:auto;scrollbar-gutter:stable;padding:20px 28px;min-height:0;scrollbar-width:thin;scrollbar-color:var(--sb-thumb) transparent}
+
+/* Кнопка «Текст», когда у трека текста нет — неактивна и приглушена, чтобы не
+   обещать то, чего нет. */
+.fp-pill.fp-pill--off{opacity:.38;filter:grayscale(.65);pointer-events:none}
+/* Обратный отсчёт перед строкой текста — три точки, заполняются к началу. */
+.lrc-cd{display:none;align-items:center;justify-content:center;gap:9px;padding:12px 0}
+.lrc-cd i{width:9px;height:9px;border-radius:50%;background:#fff;opacity:.2;transition:opacity .15s linear}
 .view-body::-webkit-scrollbar{width:9px}
 .view-body::-webkit-scrollbar-thumb{background:var(--sb-thumb);border-radius:4px}
 /* The mini-player (#preview-player) is position:fixed;bottom:0 and floats OVER
@@ -706,6 +719,19 @@ button:focus-visible{ outline: 2px solid rgba(192,132,160,.55); outline-offset: 
 .queue-input-area{padding:20px 28px 16px;background:var(--bg2);border-bottom:1px solid var(--border);flex-shrink:0}
 .queue-list{flex:1;overflow-y:auto;padding:12px 20px;display:flex;flex-direction:column;gap:6px;align-content:start;scrollbar-width:thin;scrollbar-color:var(--sb-thumb) transparent}
 .queue-list .empty-state{margin:auto}
+.queue-tabs{display:flex;gap:4px;padding:6px 20px 0;flex:0 0 auto}
+.queue-tab{background:none;border:1px solid var(--border,rgba(255,255,255,.08));border-radius:8px;padding:5px 12px;font-size:12px;font-weight:600;color:var(--muted);cursor:pointer;font-family:var(--font)}
+.queue-tab.active{color:var(--text);background:rgba(255,255,255,.06)}
+.queue-tab-n{font-family:var(--mono);font-size:11px;color:var(--purple)}
+.queue-guest-list{flex:1;overflow-y:auto;padding:8px 20px;display:flex;flex-direction:column;gap:2px;scrollbar-width:thin;scrollbar-color:var(--sb-thumb) transparent}
+.qg-row{display:grid;grid-template-columns:8px minmax(0,1fr) minmax(0,9em) 4.5em;gap:8px;align-items:center;padding:4px 6px;border-radius:6px;font-size:12px}
+.qg-row:hover{background:rgba(255,255,255,.04)}
+.qg-dot{width:8px;height:8px;border-radius:50%}
+.qg-title,.qg-who{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qg-who{color:var(--muted);font-size:11px}
+.qg-st{font-family:var(--mono);font-size:11px;text-align:right;color:var(--muted)}
+.qg-st.run{color:var(--green)}.qg-st.err{color:var(--red)}
+.qg-empty{margin:auto;color:var(--muted);font-size:12px}
 .queue-list::-webkit-scrollbar{width:9px}
 .queue-list::-webkit-scrollbar-thumb{background:var(--sb-thumb);border-radius:4px}
 
@@ -1349,6 +1375,15 @@ html.tg-webapp .owner-only,
 html.tg-webapp .nav-item[data-view="setup"],
 html.tg-webapp .nav-item[data-view="console"] { display:none !important; }
 body.guest-mode .guest-only { display:flex !important; }
+/* Кабинет по ключу (Premium): урезанный вид — только нужное гостю. Отладочные вкладки
+   и оверлей-панель ему ни к чему (их API гостю и так закрыт песочницей). */
+body.key-mode .nav-item[data-view="setup"],
+body.key-mode .nav-item[data-view="console"],
+body.key-mode .nav-section[data-i18n="nav.s_debug"],
+body.key-mode #nav-panel-btn { display:none !important; }
+.nav-item.key-only { display:none; }
+body.key-mode .nav-item.key-only { display:flex !important; }
+
 /* Views use .active class for visibility — prevent guest-only class from
    always showing a view regardless of active state (e.g. view-guest-prefs
    was always rendered on top of other views in guest mode). */
@@ -3524,3 +3559,88 @@ html[data-skin="neon"] .block:hover{box-shadow:var(--k-glow)}
   background:rgba(128,128,128,.10);color:var(--text);border:1px solid var(--border);cursor:pointer}
 .emu-card .emu-type input{flex:1;min-width:140px;font-size:11px;padding:6px 8px;
   border-radius:7px;background:transparent;color:var(--text);border:1px solid var(--border)}
+
+/* ── Телефон: проход по жалобе владельца 17.10.2026 (Safari, iPhone) ─────────
+   «Кнопки вкладок огромные, половины кнопок нет, уведомления прячутся».
+   Блок стоит В КОНЦЕ файла намеренно: прежние мобильные правила проигрывали
+   каскаду базовым правилам ниже по файлу (так #notif-stack{bottom:20px} под
+   1270-й строкой перебивал мобильные 68px — тосты садились ПОД таб-бар). */
+
+/* Вкладки «Мои / Гостевые задачи»: общее `.view.active > div` (flex:1) сильнее
+   по весу, чем .queue-tabs, и растягивало ряд вкладок на пол-экрана. Не только
+   телефон — на ПК при пустой очереди было то же самое. */
+#view-queue > .queue-tabs{flex:0 0 auto}
+
+/* Подпись пункта «⋯» — это ::after кнопки, а общий «блик» .fx-glow держит
+   ::after прозрачным, absolute и с розовым пятном. На ПК и на телефоне подписи
+   поэтому не читались (были пустые плитки с иконками). */
+#pp-bar #pp-of-menu > button::after{content:attr(title);position:static;opacity:1;inset:auto;
+  background:none;box-shadow:none;pointer-events:none;white-space:nowrap;font-family:var(--display)}
+
+@media(max-width:699px){
+  /* Таб-бар с учётом полоски «домой»: высота растёт на вставку, а не съедает
+     56px под иконки. Всё, что опирается на него, сдвигается так же. */
+  .mobile-tabbar{height:calc(56px + env(safe-area-inset-bottom))!important}
+  .view{bottom:calc(56px + env(safe-area-inset-bottom))!important}
+  #preview-player{bottom:calc(56px + env(safe-area-inset-bottom))!important}
+
+  /* Уведомления: над таб-баром (и над плеером, когда он открыт), во всю ширину.
+     z выше таб-бара (10100) — тост никогда не уходит под нижние панели. */
+  #notif-stack{bottom:calc(64px + env(safe-area-inset-bottom));left:10px;right:10px!important;
+    max-width:none;align-items:stretch;z-index:10150}
+  body:has(#preview-player.visible):not(.fp-open) #notif-stack{bottom:calc(128px + env(safe-area-inset-bottom))}
+  body.guest-mode #notif-stack{bottom:calc(124px + env(safe-area-inset-bottom))}
+  body.guest-mode:has(#preview-player.visible):not(.fp-open) #notif-stack{bottom:calc(188px + env(safe-area-inset-bottom))}
+
+  /* Safari увеличивает страницу при фокусе на поле со шрифтом меньше 16px и
+     не возвращает масштаб — после этого «едет» вся вёрстка. */
+  input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea{font-size:16px}
+
+  /* Шапка: «Требует внимания» вылезала за правый край — на телефоне остаётся
+     число, подпись читается экранным диктором. */
+  .attn-pill{padding:4px 8px;flex-shrink:0}
+  .attn-pill__label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+  /* Очередь: поле ссылки было сжато до одной буквы (качество держало 160px).
+     Ссылка — во всю строку, под ней качество и «Добавить». */
+  .queue-input-area{padding:12px 14px 10px}
+  .queue-input-area .input-row{flex-wrap:wrap}
+  .queue-input-area #url-input{flex:1 1 calc(100% - 20px)!important;min-width:0}
+  .queue-input-area #url-quality{flex:1 1 0;width:auto!important;min-width:0}
+  .queue-input-area #url-svc-label{padding-left:0}
+  .queue-tabs{padding:8px 14px 0}
+  .queue-input-area .input-row > .btn-red{flex:0 0 auto}
+  .queue-tab{padding:6px 12px;font-size:13px}
+  .queue-guest-list{padding:8px 14px}
+  .qg-row{grid-template-columns:8px minmax(0,1fr) 4.5em;padding:8px 6px}
+  .qg-who{display:none}
+
+  /* Управление очередью: «Убрать готовые» и «JSON» уезжали за край. Кнопки
+     переносятся, счётчик — отдельной строкой. */
+  .transport{flex-wrap:wrap;gap:6px;padding:8px 14px}
+  .transport > button{padding:7px 12px;font-size:13px}
+  .transport > button[onclick^="exportList"]{margin-left:0!important}
+  .transport-prog{flex:1 1 100%}
+
+  /* Плеер: «⋯» и его меню (на ПК правила живут в min-width:700px). Что именно
+     уезжает в меню, решает player_bar_layout.js (ppBarMobileFold). */
+  #pp-bar .pp-collapsed{display:none!important}
+  #pp-of{display:none;position:relative;flex-shrink:0}
+  #pp-of.pp-of-on{display:flex;align-items:center}
+  #pp-ext-btn{display:none!important}
+  #pp-bar .pp-zone-left{flex:1 1 0;min-width:0}
+  #pp-mini-meta{flex:1 1 auto!important;min-width:0}
+  #pp-bar .pp-zone-center,#pp-bar .pp-zone-right{flex:0 0 auto}
+  #pp-bar .pp-zone-right{display:flex;align-items:center;gap:4px}
+  #pp-bar .pp-extras{display:flex;align-items:center;gap:4px}
+  .pp-of-menu{display:none;position:absolute;bottom:44px;right:0;z-index:9650;flex-direction:column;
+    gap:4px;padding:6px;min-width:210px;background:var(--player-bg);
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+    border:1px solid var(--border);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.55)}
+  .pp-of-menu.open{display:flex}
+  .pp-of-menu > button{width:auto;height:42px;padding:0 12px;gap:10px;display:flex;align-items:center;border-radius:8px}
+  #pp-of-menu > button{justify-content:flex-start}
+  #pp-bar #pp-of-menu > button::after{font-size:14px;color:var(--text)}
+  .pp-of-menu > #pp-vol-wrap{padding:6px 10px}
+  .pp-of-menu > #pp-quality{padding:4px 6px}
+}

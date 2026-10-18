@@ -112,7 +112,12 @@ function ppBarPut(it, intoMenu) {
 
 function ppBarRestoreAll() {
   var items = ppBarCollect();
-  for (var i = 0; i < items.length; i++) ppBarPut(items[i], false);
+  for (var i = 0; i < items.length; i++) {
+    ppBarPut(items[i], false);
+    items[i].el.classList.remove('pp-collapsed');
+  }
+  ppBarMobileExtras(false);
+  PPBAR.mobileFold = false;
   PPBAR.stack = [];
   var of = document.getElementById('pp-of');
   if (of) of.classList.remove('pp-of-on');
@@ -127,7 +132,8 @@ function ppBarRestoreAll() {
 function ppBarFit(force) {
   var bar = document.getElementById('pp-bar');
   if (!bar) return;
-  if (ppBarMobile()) { ppBarRestoreAll(); return; }
+  if (ppBarMobile()) { ppBarMobileFold(); return; }
+  if (PPBAR.mobileFold) { ppBarRestoreAll(); force = true; }
   var w = bar.getBoundingClientRect().width;
   if (!force && Math.abs(w - PPBAR.fitted) < 0.5) return;
   PPBAR.fitted = w;
@@ -172,6 +178,46 @@ function ppBarFit(force) {
 
   of.classList.toggle('pp-of-on', PPBAR.stack.length > 0);
   if (!PPBAR.stack.length) ppBarCloseMenus();
+}
+
+/* Телефон (замечание владельца 17.10.2026: «половины кнопок нет»). Раньше на
+   узком экране раскладка просто сбрасывалась, а мобильный CSS ничего не
+   сворачивал — ♡, ⬇, 🚫, очередь и громкость уезжали за правый край экрана и
+   были недостижимы. Измерять колонки тут бессмысленно (сетки нет), поэтому
+   правило простое и постоянное: на баре остаются обложка, название, ⏮▶⏭, «⋯»
+   и «✕»; всё остальное — в «⋯» теми же узлами. Большое время гаснет (оно есть
+   в развёрнутом плеере), визуализатор тоже. Качество стрима на ПК никогда не
+   сворачивается, а здесь едет в меню: иначе названию остаётся 60 px. */
+function ppBarMobileExtras(intoMenu) {
+  var menu = ppBarMenu();
+  var q = document.getElementById('pp-quality');
+  if (!menu || !q) return;
+  if (intoMenu) {
+    if (q.parentNode === menu) return;
+    PPBAR.qHome = q.parentNode; PPBAR.qNext = q.nextSibling;
+    menu.appendChild(q);
+  } else if (PPBAR.qHome && q.parentNode === menu) {
+    PPBAR.qHome.insertBefore(q, PPBAR.qNext || null);
+  }
+}
+
+function ppBarMobileFold() {
+  var of = ppBarOf();
+  if (!of) return;
+  var items = ppBarCollect();
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    if (it.hideOnly || it.el.classList.contains('pp-time-big')) {
+      it.el.classList.add('pp-collapsed');
+    } else {
+      ppBarPut(it, true);
+    }
+  }
+  ppBarMobileExtras(true);
+  PPBAR.stack = [];
+  PPBAR.mobileFold = true;
+  PPBAR.fitted = -1;
+  of.classList.add('pp-of-on');
 }
 
 function PPBarPutBack(it) {
@@ -321,7 +367,10 @@ function ppBarScrollFix() {
      «Плеер-окно», «✕» и «⋯» ровно там, где человек докрутил до них. Развёрнутый
      плеер — правый ящик на 440px, его тоже объезжаем. */
   var ns = document.getElementById('notif-stack');
-  if (ns) {
+  /* На телефоне место тостов задаёт мобильный CSS (над таб-баром и плеером,
+     во всю ширину) — инлайновый right его перебивал. */
+  if (ns && ppBarMobile()) ns.style.right = '';
+  else if (ns) {
     var side = document.body.classList.contains('pp-side')
              ? Math.min(440, window.innerWidth) : 0;
     ns.style.right = (20 + side + sx) + 'px';

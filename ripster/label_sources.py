@@ -373,7 +373,7 @@ async def _beatport_label_releases(label: str, limit: int) -> tuple[list, dict]:
                 st["status"] = "refused"
                 st["error"] = f"HTTP {r.status_code}"
                 return out, st
-            labs = ((r.json() or {}).get("labels") or {}).get("data") or []
+            labs = _bp._items((r.json() or {}).get("labels"))
             want = _norm(label)
             lab = next((l for l in labs if _norm(l.get("name") or "") == want), None) \
                 or (labs[0] if labs else None)
@@ -388,7 +388,7 @@ async def _beatport_label_releases(label: str, limit: int) -> tuple[list, dict]:
                 st["status"] = "refused"
                 st["error"] = f"HTTP {rr.status_code}"
                 return out, st
-            items = rr.json().get("data") or []
+            items = _bp._items(rr.json())
             st["candidates"] = len(items)
             for x in items:
                 got = str(((x.get("label") or {}).get("name")) or "")

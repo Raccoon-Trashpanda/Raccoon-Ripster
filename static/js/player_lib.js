@@ -14,11 +14,32 @@ function _updateMediaSession(item, sub) {
       { src: cover, sizes: '256x256', type: '' },
       { src: cover, sizes: '512x512', type: '' },
     ] : [];
+    // Основа для экрана блокировки: на неё возвращаемся, когда внутри микса
+    // нет текущего трека (см. _mediaSessionChapter).
+    _msBase = { title: item.title || '—', artist: item.artist || sub || '',
+                album: item.label || '', artwork: art };
+    navigator.mediaSession.metadata = new MediaMetadata(_msBase);
+  } catch {}
+}
+var _msBase = null;
+
+// Микс с трек-листом (BBC, SoundCloud-сет): на экране блокировки и в «Пункте
+// управления» показываем ТЕКУЩИЙ трек внутри микса — «артист — название», а
+// название микса уходит в строку альбома. Замечание владельца 17.10.2026: iPhone
+// показывал «Ripster» с иконкой сайта вместо обложки и того, что играет.
+function _mediaSessionChapter(ch) {
+  if (!('mediaSession' in navigator) || !_msBase) return;
+  try {
+    if (!ch) { navigator.mediaSession.metadata = new MediaMetadata(_msBase); return; }
+    let artist = ch.artist || '', title = ch.title || '';
+    if (!title) {
+      const lb = String(ch.label || ''), cut = lb.indexOf(' — ');
+      if (cut > 0) { artist = lb.slice(0, cut); title = lb.slice(cut + 3); }
+      else title = lb;
+    }
     navigator.mediaSession.metadata = new MediaMetadata({
-      title:   item.title  || '—',
-      artist:  item.artist || sub || '',
-      album:   item.label  || '',
-      artwork: art,
+      title: title || _msBase.title, artist: artist || _msBase.artist,
+      album: _msBase.title, artwork: _msBase.artwork,
     });
   } catch {}
 }
