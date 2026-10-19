@@ -442,6 +442,11 @@ html.touch .sidebar{display:none;position:fixed;top:0;bottom:0;left:0;width:265p
   max-width:min(265px,86vw);z-index:1000;box-shadow:10px 0 40px rgba(0,0,0,.65);
   border-right:1px solid var(--border2);overflow:hidden}
 html.touch .sidebar.open{display:flex}
+/* Ящик на весь экран (top:0;bottom:0), а поверх нижнего края — таб-бар 56px
+   (z-index 10100 против 1000 у панели). Без запаса последние пункты («Admin»,
+   «Бот») докручиваются ровно под таб-бар и выглядят пропавшими — жалоба
+   владельца 19.10.2026 «нет кнопки Бот». */
+html.touch .nav-scroll{padding-bottom:calc(env(safe-area-inset-bottom, 0px) + 64px)}
 html.touch .main{grid-column:1;padding-bottom:56px}
 html.touch .topbar{height:48px;padding:0 10px;gap:7px;grid-column:1}
 html.touch .mobile-tabbar{display:flex!important;position:fixed;bottom:0;left:0;right:0;
@@ -1275,8 +1280,10 @@ img[data-cover].loaded{
   /* Sidebar becomes a slide-over drawer */
   .sidebar{display:none;position:fixed;top:0;bottom:0;left:0;width:265px;max-width:min(265px,86vw);z-index:1000;box-shadow:10px 0 40px rgba(0,0,0,.65);border-right:1px solid var(--border2);overflow:hidden}
   /* Прокрутка ящика — по-прежнему за меню: у панели на телефоне второй этаж
-     (док) скрыт, но менять владельца прокрутки ради этого не стоит. */
-  .nav-scroll{padding-bottom:calc(env(safe-area-inset-bottom) + 8px)}
+     (док) скрыт, но менять владельца прокрутки ради этого не стоит.
+     64px — высота таб-бара (56) плюс запас: без них последние пункты («Admin»,
+     «Бот») уходят под таб-бар, жалоба владельца 19.10.2026. */
+  .nav-scroll{padding-bottom:calc(env(safe-area-inset-bottom, 0px) + 64px)}
   .sidebar.open{display:flex}
   /* Compact topbar */
   .topbar{height:48px;padding:0 10px;gap:7px;grid-column:1}
@@ -2300,6 +2307,13 @@ body.guest-mode #guest-banner { display:flex; align-items:center; gap:10px; }
 #scroll-top-btn:focus-visible{outline:2px solid var(--red);outline-offset:2px}
 #scroll-top-btn svg{width:18px;height:18px;fill:none;stroke:currentColor;
   stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+/* На тач-устройстве микрофон-FAB живёт не в углу, а над таб-баром
+   (voice_ui.js: bottom = safe-area + 64px, высота 56px), и ложился ровно на
+   «наверх» — жалоба владельца 19.10.2026. Стрелка встаёт над ним. */
+@media(max-width:699px),(pointer:coarse){
+  #scroll-top-btn{bottom:calc(env(safe-area-inset-bottom, 0px) + 128px)}
+  body.guest-mode #scroll-top-btn{bottom:calc(env(safe-area-inset-bottom, 0px) + 188px)}
+}
 /* Человеку, который выключил анимацию в системе, ничего не ездит. */
 @media (prefers-reduced-motion:reduce){
   #scroll-top-btn{transition:opacity .01s,visibility .01s;transform:none}

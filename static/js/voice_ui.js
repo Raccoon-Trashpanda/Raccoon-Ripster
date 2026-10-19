@@ -46,12 +46,22 @@
       '#rip-voice-btn.rec{background:#e5484d;animation:ripVoicePulse 1.1s infinite;}',
       '@keyframes ripVoicePulse{0%{box-shadow:0 0 0 0 rgba(229,72,77,.6);}',
       '70%{box-shadow:0 0 0 14px rgba(229,72,77,0);}100%{box-shadow:0 0 0 0 rgba(229,72,77,0);}}',
+      /* В покое пузырь НЕ видно вовсе: opacity:0 оставлял в слое пустую
+         тёмную плашку над микрофоном (жалоба 19.10.2026). visibility
+         гасит её полностью, .show возвращает с плавностью. */
       '#rip-voice-pop{position:fixed;right:18px;bottom:84px;z-index:9000;max-width:320px;',
       'background:var(--panel,#1b1d24);color:var(--text,#e8e8ea);border:1px solid var(--border,#333);',
       'border-radius:12px;padding:10px 13px;font-size:14px;line-height:1.35;',
-      'box-shadow:0 6px 22px rgba(0,0,0,.4);opacity:0;transform:translateY(8px);',
-      'transition:opacity .2s,transform .2s;pointer-events:none;}',
-      '#rip-voice-pop.show{opacity:1;transform:translateY(0);}'
+      'box-shadow:0 6px 22px rgba(0,0,0,.4);opacity:0;visibility:hidden;transform:translateY(8px);',
+      'transition:opacity .2s,transform .2s,visibility .2s;pointer-events:none;}',
+      '#rip-voice-pop.show{opacity:1;visibility:visible;transform:translateY(0);}',
+      /* На телефоне кнопка не должна ложиться на нижний таб-бар (56px) и на
+         гостевую двойную панель (116px) — жалоба 19.10.2026 «уехала вниз». */
+      '@media(max-width:699px),(pointer:coarse){',
+      '#rip-voice-btn{bottom:calc(env(safe-area-inset-bottom, 0px) + 64px);}',
+      '#rip-voice-pop{bottom:calc(env(safe-area-inset-bottom, 0px) + 130px);}',
+      'body.guest-mode #rip-voice-btn{bottom:calc(env(safe-area-inset-bottom, 0px) + 124px);}',
+      'body.guest-mode #rip-voice-pop{bottom:calc(env(safe-area-inset-bottom, 0px) + 190px);}}'
     ].join('');
     document.head.appendChild(css);
 
