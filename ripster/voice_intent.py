@@ -18,12 +18,16 @@ VOICE_INPUT_DESIGN_2026-09-24.md — «сообщения на русском, �
 
 Публичный API:
     parse(text) -> list[Intent]      # фраза → одна или несколько команд
+    query_variants(text) -> list[str]  # фонетические написания для поиска
     async execute(intent, base_url, config, cookie="") -> Reply
 """
 from __future__ import annotations
 
+import asyncio
 import re
+import unicodedata
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 
 
 # ── Канонические словари (RU + EN) ────────────────────────────────────────────
@@ -66,7 +70,7 @@ _SERVICE_QUALITY: dict[str, dict[str, str]] = {
     "deezer":  {"hires": "flac", "lossless": "flac", "mp3_320": "mp3_320", "mp3_128": "mp3_128", "aac": "mp3_320"},
     "tidal":   {"hires": "hires", "lossless": "lossless", "mp3_320": "high", "mp3_128": "low", "aac": "high"},
     "spotify": {"hires": "", "lossless": "", "mp3_320": "", "mp3_128": "", "aac": ""},
-    "youtube": {"hires": "aac_256", "lossless": "aac_256", "mp3_320": "aac_256", "mp3_128": "aac_256", "aac": "aac_256"},
+    "youtube": {"hires": "aac_128", "lossless": "aac_128", "mp3_320": "aac_128", "mp3_128": "aac_128", "aac": "aac_128"},
     "zvuk":    {"hires": "flac", "lossless": "flac", "mp3_320": "mp3_320", "mp3_128": "mp3_128", "aac": "mp3_320"},
     "yandex":  {"hires": "flac", "lossless": "flac", "mp3_320": "aac_192", "mp3_128": "aac_64", "aac": "aac_192"},
 }
@@ -120,11 +124,376 @@ _TRACK_FACTS = re.compile(
     r"|сколько\s+(длит\w*|ид[её]т)|что\s+за\s+вещь"
     r"|tell\s+me\s+about|what\s+(song|track|album)|who\s+(sings|performs))", re.I)
 # Фразы, которые вырезаем из запроса фактов, чтобы остался чистый артист/трек.
+# Служебные слова команды зачитывания текста: вне них /api/lyrics ищет песню
+# по фразе «покажи текст …» и не находит ничего.
+_LYRICS_STRIP = re.compile(
+    r"(покажи\s+текст|покажи\s+лирик\w*|текст\s+песн\w*|текст\s+трек\w*|текст"
+    r"|лирик\w*|слова\s+песн\w*|слова|песн\w*|lyrics|song)", re.I)
+
 _TRACK_FACTS_STRIP = re.compile(
     r"(расскажи\s+(о|про)|что\s+(это\s+)?за\s+(песн\w*|трек\w*|альбом\w*|композиц\w*)"
     r"|кто\s+(по[её]т|исполня\w*|автор|написал|спел)|из\s+какого\s+альбом\w*"
     r"|сколько\s+(длит\w*|ид[её]т)|что\s+за\s+вещь|пожалуйста"
     r"|tell\s+me\s+about|what\s+(song|track|album)\s+is|who\s+(sings|performs))", re.I)
+
+
+# ── Английские названия, услышанные русским ASR ───────────────────────────────
+#
+# Распознаватель стоит на ru-RU: «above & beyond» приходит как «эбав энд бийонд»,
+# «anjunadeep» — как «анджунадип». Кириллическим запросом латинский каталог
+# (apple/spotify/qobuz) ничего не находит, хотя человек назвал всё правильно.
+# Поэтому перед поиском строим короткий набор фонетических вариантов фразы и
+# берём тот, по которому каталог отвечает лучше всех. Русский путь не тронут:
+# исходный запрос идёт первым, варианты долетают только когда по нему пусто или
+# совпадение слабое, а принимаются лишь когда они ЯВНО лучше исходного.
+#
+# Таблицы — не ГОСТ: это обратная запись того, как английский звук слышится по-
+# русски. Первый вариант звука — самый частый, остальные — отдельные догадки
+# («дип» это и dip, и deep). Догадок много, поэтому перебор ограничен бюджетом
+# запросов, а решение о выборе берёт похожесть выдачи каталога.
+
+# Кластер кириллицы → варианты латиницы, от самого частого к более редкому.
+_EN_SOUNDS: dict[str, tuple[str, ...]] = {
+    "щ": ("shch", "sh"), "ч": ("ch", "tch"), "ш": ("sh", "ch", "s"),
+    "дж": ("j", "dj", "dg"), "ц": ("ts", "z", "c"), "кс": ("ks", "x"),
+    "х": ("h", "kh", "ch"), "э": ("e", "a"), "а": ("a", "o", "e"),
+    "о": ("o", "ou", "u"), "у": ("u", "oo", "y"), "е": ("e", "ye", "ie"),
+    "и": ("i", "ee", "y", "e"), "ы": ("i", "y"), "я": ("ya", "a"),
+    "ю": ("yu", "u"), "ё": ("yo", "o"), "й": ("y", "j"),
+    "в": ("v", "w"), "ф": ("f", "ph"), "г": ("g", "gh"), "к": ("k", "c"),
+    "т": ("t", "th"), "с": ("s", "c"), "з": ("z", "s"), "д": ("d",),
+    "б": ("b",), "п": ("p",), "н": ("n",), "м": ("m",), "л": ("l",), "р": ("r",),
+    "ъ": ("",), "ь": ("",),
+}
+
+# Стоимость каждого следующего варианта звука. Линейная: иначе редкое, но
+# вероятное написание («ee» в deep) уходит за горизонт перебора.
+_RANK_COST = 0.4
+
+# Частые английские слова в названиях и их русское написание на слух. Словарь
+# общий, а не список жалоб: эти слова русский ASR регулярно пишет кириллицей, и
+# фонетикой их написание не угадывается — «бийонд» это beyond, а не beiond.
+# Незнакомые имена идут через общий фонетический перебор.
+_EN_WORDS: dict[str, tuple[str, ...]] = {
+    # служебные слова: их в запросе больше всего
+    "and": ("энд", "енд"), "энд": ("and",), "енд": ("and",),
+    "the": ("зе", "зэ"), "зе": ("the",), "зэ": ("the",),
+    "to": ("ту",), "ту": ("to", "too"), "for": ("фор", "фар"),
+    "фор": ("for", "four"), "of": ("оф",), "оф": ("of", "off"),
+    "with": ("уиз", "виз"), "уиз": ("with",), "виз": ("with", "wish"),
+    "in": ("ин",), "on": ("он",), "at": ("эт", "ат"), "my": ("май",),
+    "your": ("ёр", "йор"), "not": ("нот",), "but": ("бат", "бут"),
+    "all": ("ол", "олл"), "you": ("ю", "у"), "it": ("ит",), "is": ("из",),
+    "as": ("ас",), "so": ("со",), "i": ("ай",), "ай": ("i", "eye"),
+    # числа и короткие уточнения
+    "one": ("уан", "ван"), "уан": ("one", "wan"), "two": ("ту",),
+    "five": ("файв",), "seven": ("севен",), "eight": ("эйт",),
+    # глаголы и состояния, часто слышимые как «эи/ей»
+    "get": ("гет", "гот"), "got": ("гот", "гат"), "let": ("лет",),
+    "set": ("сет", "сит"), "make": ("мейк", "кек"), "take": ("тейк", "так"),
+    "time": ("тайм", "тим"), "тайм": ("time",), "find": ("файнд", "винд"),
+    "mind": ("майнд", "менд"), "stay": ("стей",), "play": ("плей", "плэй"),
+    "wait": ("уэйт", "вейт"), "save": ("сейв",), "wave": ("вейв", "уэйв"),
+    "love": ("лав", "ляв"), "лав": ("love", "live", "leave"),
+    "live": ("лайв", "лив"), "лайв": ("live", "love"),
+    "die": ("дай", "ди"), "дай": ("die", "day", "dye"),
+    "day": ("дей", "дай"), "дей": ("day", "daye"),
+    "say": ("сэй", "сей"), "way": ("уэй", "вей"), "уэй": ("way", "weigh"),
+    "feel": ("фил", "филл"), "real": ("рили", "риал"), "need": ("нид", "нийд"),
+    "great": ("грейт", "грит"), "straight": ("стрейт", "стрит"),
+    "late": ("лейт", "лит"), "state": ("стейт", "стит"),
+    "fate": ("фэйт", "фат"), "faith": ("фэйт", "фит"),
+    "hate": ("хейт", "хэт"), "gate": ("гейт", "гат"),
+    "mate": ("мейт", "мэт"), "date": ("дейт", "дат"),
+    # существительные, которые слышатся гласными, которых в написании нет
+    "above": ("эбав", "абав", "эбаув", "абов", "эбау"),
+    "beyond": ("бийонд", "беьонд", "бионд", "байонд", "баьонд", "бейонд"),
+    "under": ("андер", "анзер"), "after": ("афтер", "афтар"),
+    "before": ("бефор", "бифор"), "never": ("невэр", "невер"),
+    "forever": ("форэвер", "форевер", "форэвэр"), "again": ("эген", "аген"),
+    "away": ("эвей", "авей", "эуэй"), "over": ("оувэр", "овер"),
+    "deep": ("дип", "дипп"), "дип": ("deep", "dip"),
+    "dark": ("дарк", "дэрк"), "light": ("лайт", "лит"),
+    "лайт": ("light", "lite"), "night": ("найт", "нит"),
+    "найт": ("night", "knight"), "fight": ("файт", "фит"),
+    "sight": ("сайт", "сйт"), "white": ("уайт", "вайт"),
+    "black": ("блэк", "блак", "бляк"), "blue": ("блю", "блу"),
+    "red": ("ред", "рид"), "gold": ("голд", "голд"), "cold": ("колд", "кауд"),
+    "young": ("янг", "йанг"), "back": ("бэк", "бак"), "бэк": ("back",),
+    "world": ("ворлд", "урлд"), "hand": ("хэнд", "ханд"),
+    "heart": ("харт", "арт"), "soul": ("соул", "сол"), "body": ("бади", "боди"),
+    "head": ("хед", "хид"), "sky": ("скей", "ски"), "high": ("хай", "хей"),
+    "star": ("стар", "стор"), "sun": ("сан", "сон"), "moon": ("мун", "маун"),
+    "sea": ("си", "сий"), "air": ("эр", "аир"), "fire": ("файр", "фар"),
+    "rain": ("рейн", "ран"), "snow": ("сноу", "сно"), "wind": ("винд", "ванд"),
+    "dust": ("даст", "дест"), "dream": ("дрим", "дрийм"),
+    "дрим": ("dream",), "steam": ("стим", "стить"),
+    "life": ("лайф", "лиф"), "death": ("дет", "дес", "дес"),
+    "dead": ("дэд", "дед"), "дед": ("dead", "ded"),
+    "baby": ("бейби", "беби"), "boy": ("бой", "баой"), "girl": ("гёрл", "герл"),
+    "man": ("мэн", "мен"), "men": ("мен", "мин"), "hero": ("геро", "хиуро"),
+    "zombie": ("зомби", "зомби"), "sorry": ("зори", "сори"),
+    "money": ("мани", "моней"), "hello": ("хелло", "хело"),
+    "goodbye": ("гудбай", "гудбае"), "please": ("плиз", "плиз"),
+    "bad": ("бэд", "бед"), "good": ("гуд", "гат"), "true": ("тру", "тру"),
+    "slow": ("слоу", "сло"), "show": ("шоу", "шо"), "go": ("го", "гу"),
+    "come": ("кам", "каам"), "run": ("ран", "рон"),
+    # музыкальный обиход
+    "music": ("мьюзик", "мьюз", "ьюзик"), "мьюзик": ("music",),
+    "sound": ("саунд", "сонд"), "саунд": ("sound",),
+    "song": ("сонг", "снг"), "house": ("хаус", "гавс"), "хаус": ("house",),
+    "trance": ("транс",), "техно": ("techno",), "techno": ("техно",),
+    "mix": ("микс", "микс"), "микс": ("mix",),
+    "remix": ("римикс", "ремикс"), "club": ("клаб", "клба"),
+    "radio": ("радио", "рэйдио"), "session": ("сешен", "сесион"),
+    "volume": ("волюм", "вольюм"), "anthem": ("антем", "антхем"),
+    "original": ("ориджинал", "ориджиналь"), "extended": ("екстендед", "икстендед"),
+    "remastered": ("ремастерд", "римейстерд"), "edit": ("эдит", "идит"),
+    "feat": ("фит", "фит"), "фит": ("feat", "fit"), "ft": ("ft",),
+    "dj": ("диджей",), "диджей": ("dj", "deejay"), "vs": ("вс", "версус"),
+    "ep": ("еп", "ипис"), "album": ("альбом",), "track": ("трек",),
+    "sunrise": ("санрайз", "санраиз"), "sunset": ("сансет", "сансит"),
+    "solstice": ("солстис", "солстайс"), "eclipse": ("иклипс", "иклипс"),
+    "hours": ("ауэрс", "аврс"), "space": ("спейс", "спас"),
+}
+
+# Те же соответствия в обратную сторону: каталоги zvuk/yandex хранят названия и
+# кириллицей, и латиницей, поэтому импортное имя там ищут по-русски, а русское
+# артист-имя в латинском каталоге — по-английски.
+_RU_SOUNDS: tuple[tuple[str, str], ...] = (
+    ("shch", "щ"), ("tch", "ч"), ("sch", "щ"), ("kh", "х"), ("ph", "ф"),
+    ("gh", "г"), ("th", "т"), ("ch", "ч"), ("sh", "ш"), ("ck", "к"),
+    ("sc", "ск"), ("ss", "сс"), ("ts", "ц"), ("tz", "ц"), ("dg", "дж"),
+    ("dj", "дж"), ("j", "дж"), ("x", "кс"), ("qu", "кв"), ("ee", "и"),
+    ("ou", "у"), ("c", "к"), ("w", "в"), ("v", "в"), ("b", "б"), ("g", "г"),
+    ("d", "д"), ("z", "з"), ("n", "н"), ("m", "м"), ("l", "л"), ("r", "р"),
+    ("p", "п"), ("t", "т"), ("s", "с"), ("f", "ф"), ("h", "х"), ("q", "к"),
+    ("k", "к"), ("y", "и"), ("e", "е"), ("a", "а"), ("o", "о"), ("i", "и"),
+    ("u", "у"),
+)
+_RU_MAP = dict(_RU_SOUNDS)
+
+def _has_cyr(text: str) -> bool:
+    return bool(re.search("[\u0410-\u044f]", text))
+
+
+# Единичные имена, которые фонетикой не восстанавливаются: написание «deadmau5»
+# из «дэдмоуса» не вывести, какой бы перебор ни строили. Это посеваемый список,
+# он растёт из реальных жалоб; всё, чего в нём нет, идёт через общий перебор.
+_EN_ALIASES: dict[str, tuple[str, ...]] = {
+    "анджунадип": ("anjunadeep",), "анджубийтс": ("anjunabeats",),
+    "дэдмоус": ("deadmau5",), "дэдмоуз": ("deadmau5",),
+    "дэтмоус": ("deadmau5",), "солумун": ("solomun",), "солум": ("solomun",),
+    "авичи": ("avicii",), "гетта": ("guetta",), "каскейд": ("kaskade",),
+    "порис": ("paris",), "мумий": ("mumiy",), "тролль": ("troll",),
+}
+for _ru, _engs in _EN_ALIASES.items():          # посев важнее разворота
+    _cur = [x for x in _EN_WORDS.get(_ru, ()) if x not in _engs]
+    _EN_WORDS[_ru] = tuple(list(_engs) + _cur)
+
+# Разворот словаря: запись «above → эбав» работает и в обратную сторону, иначе
+# каждую фразу приходилось бы переписывать дважды.
+for _eng, _renders in list(_EN_WORDS.items()):
+    if _has_cyr(_eng):
+        continue
+    for _ru in _renders:
+        if _has_cyr(_ru) and _eng not in _EN_WORDS.get(_ru, ()):
+            _EN_WORDS[_ru] = (_eng,) + tuple(_EN_WORDS.get(_ru, ()))
+
+
+
+def _normalize_name(s: str) -> str:
+    """Вид имени, устойчивый к регистру, диакритике и амперсанду: «Beyoncé & The»
+    → «beyonce and the». По нему же сравниваем выдачу каталога с запросом."""
+    t = str(s or "").casefold()
+    t = "".join(ch for ch in unicodedata.normalize("NFKD", t)
+                if not unicodedata.combining(ch))
+    t = t.replace("&", " and ")
+    t = re.sub(r"[’'`´ʼ]", "", t)
+    t = re.sub(r"[^\w\s\-]", " ", t, flags=re.UNICODE)
+    return " ".join(t.replace("_", " ").split())
+
+
+def _syllables(token: str) -> list[str]:
+    """Разбор токена на кластеры: сначала диграф, иначе буква."""
+    out: list[str] = []
+    i = 0
+    while i < len(token):
+        for size in (3, 2):
+            cl = token[i:i + size]
+            if len(cl) == size and cl in _EN_SOUNDS:
+                out.append(cl)
+                i += size
+                break
+        else:
+            out.append(token[i])
+            i += 1
+    return out
+
+
+def _en_forms(token: str, limit: int) -> list[str]:
+    """Кириллический токен → несколько написаний латиницей, от вероятных к менее.
+
+    Перебор постатейный (beam) и срезанный: держим 40 недорогих начал, а на
+    выход берём `limit` НАИБОЛЕЕ РАЗНЫХ строк — иначе все варианты отличались
+    бы одной буквой и проверяли одну и ту же догадку дважды."""
+    cl = _syllables(token)
+    if not cl:
+        return []
+    if not any(c in _EN_SOUNDS for c in cl):
+        return [token]
+    opts = [_EN_SOUNDS.get(c) or (c,) for c in cl]
+    beams: dict[str, float] = {"": 0.0}
+    for o in opts:
+        nxt: dict[str, float] = {}
+        for text, cost in beams.items():
+            for rank, alt in enumerate(o):
+                key = text + alt
+                val = cost + rank * _RANK_COST
+                if val < nxt.get(key, 1e9):
+                    nxt[key] = val
+        beams = dict(sorted(nxt.items(), key=lambda kv: kv[1])[:40])
+    pool = sorted(beams.items(), key=lambda kv: kv[1])
+    out: list[str] = []
+    while pool and len(out) < limit:
+        pick = min(pool, key=lambda kv: kv[1] + 1.5 * max(
+            [SequenceMatcher(None, kv[0], o).ratio() for o in out] or [0.0]))
+        out.append(pick[0])
+        pool.remove(pick)
+    return [t for t in out if t]
+
+
+def _ru_forms(token: str) -> list[str]:
+    """Латиница → кириллица: одно наведение, без перебора (развилки здесь редки)."""
+    low = token.casefold()
+    out: list[str] = []
+    i = 0
+    while i < len(low):
+        for size in (4, 3, 2, 1):
+            chunk = low[i:i + size]
+            if len(chunk) == size and chunk in _RU_MAP:
+                out.append(_RU_MAP[chunk])
+                i += size
+                break
+        else:
+            out.append(low[i])
+            i += 1
+    text = "".join(out)
+    return [text] if text and _has_cyr(text) else []
+
+
+def _word_forms(token: str, limit: int) -> list[str]:
+    """Написания одного слова: словарь частых названий, затем фонетика.
+
+    Смешанное слово («dj-кобуз») разбираем по частям: кириллическую часть
+    транслитерируем, латиническую оставляем как есть — имя не превращается в кашу."""
+    key = token.casefold()
+    out: list[str] = []
+
+    def add(v):
+        v = str(v or "").strip()
+        if v and v not in out:
+            out.append(v)
+
+    for v in _EN_WORDS.get(key, ()):
+        add(v)
+    if _has_cyr(key):
+        for v in _en_forms(key, limit):
+            add(v)
+        if re.search(r"[a-z]", key):
+            parts = re.findall(r"[a-z]+|[\u0410-\u044f]+", key)
+            add("".join((_en_forms(p, 1) or [p])[0] if _has_cyr(p) else p
+                        for p in parts))
+    else:
+        for v in _ru_forms(key):
+            add(v)
+    if not out:
+        add(key)
+    return out[:limit]
+
+
+def query_variants(query: str, budget: int = 5) -> list[str]:
+    """Запросы к каталогу помимо исходного, в порядке разумности.
+
+    Сначала общий сдвиг (каждое слово — его следующий вариант), затем по одному
+    слову за раз: так фраза из трёх слов не перебирается декартовым произведением,
+    а число сетевых вызовов ограничено бюджетом. Летят они параллельно, поэтому
+    время отклика остаётся временем одного поиска."""
+    q = " ".join(str(query or "").split())
+    if not q:
+        return []
+    tokens = q.split()
+    forms = [_word_forms(t, budget) for t in tokens]
+    if all(f[:1] == [tok] for f, tok in zip(forms, tokens)):
+        return []
+
+    def combo(levels: dict[int, int]) -> str:
+        return " ".join(f[min(levels.get(i, 0), len(f) - 1)]
+                        for i, f in enumerate(forms))
+
+    out: list[str] = []
+
+    def add(cand: str):
+        if cand and cand.casefold() != q.casefold() and cand not in out:
+            out.append(cand)
+
+    depth = max(len(f) for f in forms) - 1
+    add(combo({}))                          # самое вероятное написание каждого слова
+    for level in range(1, depth + 1):        # все слова сдвинуты разом
+        add(combo({i: level for i in range(len(forms))}))
+    for k in range(1, depth + 1):            # по одному слову за раз
+        for i, f in enumerate(forms):
+            if len(f) > k:
+                add(combo({i: k}))
+    return out[:budget]
+
+
+def accepted_score(tokens: int) -> float:
+    """Порог похожести, ниже которой запрос стоит переписать фонетикой.
+
+    Одно слово требует почти точного совпадения: иначе «баста» могла бы
+    «найтись» как «basta» в чужом релизе."""
+    return 0.6 if tokens <= 1 else 0.5
+
+
+def _match_score(query: str, item: dict) -> float:
+    """Похожесть результата каталога на запрос: доля слов запроса, угаданных в
+    «артист + название + альбом». 1.0 = все слова на месте.
+
+    Сравнение терпимое: фонетика точного написания не даёт, поэтому кроме
+    точного совпадения принимаем вхождение («dyp» внутри «deep») и близость по
+    буквам — но только на словах длиной от четырёх букв, на коротких похожие
+    слова рождают ложные срабатывания."""
+    # одна буква ничего не идентифицирует («е» из нестынутого служебного слова),
+    # она лишь размазала бы похожеть по остальным словам
+    toks = [t for t in _normalize_name(query).split() if len(t) > 1]
+    if not toks:
+        return 0.0
+    hay = _normalize_name(" ".join(
+        str(item.get(k) or "") for k in
+        ("artist", "artist_name", "title", "name", "album", "album_name")))
+    if not hay:
+        return 0.0
+    words = hay.split()
+    score = 0.0
+    for tok in toks:
+        best = 0.0
+        for word in words:
+            if tok == word:
+                best = 1.0
+                break
+            if len(tok) < 4 or len(word) < 4:
+                continue
+            if tok in word or word in tok:
+                best = max(best, 0.9)
+                continue
+            ratio = SequenceMatcher(None, tok, word).ratio()
+            if ratio >= 0.8:
+                best = max(best, ratio - 0.05)
+            elif ratio >= 0.66:
+                best = max(best, 0.6)
+        score += best
+    return score / len(toks)
 
 
 def _parse_duration(low: str) -> int:
@@ -193,7 +562,12 @@ def _strip_entities(text: str) -> str:
         t = re.sub(rx, " ", t, flags=re.I)
     for rx in (_DOWNLOAD_TRIGGERS, _PLAY_TRIGGERS, _SEARCH_TRIGGERS):
         t = rx.sub(" ", t)
-    t = re.sub(r"\b(плейлистом|альбомом|треком|песню|песней|мне|пожалуйста|свеж(ий|ую|ее)|новый|новую)\b",
+    # «крайний/последний/свежий/новый» = «самый новый»: для поиска это шум, а
+    # имя артиста/лейбла важнее (жалоба 19.10.2026 — «крайний микс Anjunadeep»
+    # не находился, «микс/эпизод/выпуск/подкаст» тоже шум вокруг имени).
+    t = re.sub(r"\b(плейлистом|альбомом|треком|песню|песней|мне|пожалуйста"
+               r"|свеж\w*|крайн\w*|последн\w*|новейш\w*|нов(ый|ая|ое|ую|еньк\w*)"
+               r"|микс|mix|сет|set|подкаст|podcast|эпизод\w*|выпуск\w*)\b",
                " ", t, flags=re.I)
     for rx in kill:
         t = re.sub(rx + r"\b", " ", t, flags=re.I)
@@ -212,6 +586,12 @@ def _parse_one(fragment: str) -> Intent:
             it = Intent(action=action, raw=raw)
             if action == "lyrics":
                 it.query = _strip_entities(text)
+                cut = _LYRICS_STRIP.sub(" ", it.query)
+                cut = re.sub(r"\s+", " ", cut).strip(" ,.-—:?")
+                # «текст» может быть частью названия — если после вычёркивания
+                # ничего не осталось, оставляем как сказано
+                if cut:
+                    it.query = cut
             return it
 
     # 1.5) таймер — РАНЬШЕ play («поставь таймер» не должно уйти в play)
@@ -340,6 +720,66 @@ def _facts_reply(top: dict, query: str) -> Reply:
 
 # ── Исполнение поверх REST ────────────────────────────────────────────────────
 
+async def _search_variants(c, query: str, service: str, mt: str, limit: int):
+    """Один запрос к каталогу, возвращает (результаты, похожесть лучшего)."""
+    try:
+        r = await c.get("/api/search", params={"q": query, "service": service,
+                                                "type": mt, "limit": limit})
+    except Exception:  # noqa: BLE001 — вариант мог не найтись, это не авария
+        return [], 0.0
+    results = ((r.json() or {}).get("results") or []) if r.status_code < 400 else []
+    if not results:
+        return [], 0.0
+    return results, max(_match_score(query, it) for it in results[:limit])
+
+
+async def _find_release(c, query: str, service: str, mt: str, limit: int = 5):
+    """Лучший релиз по запросу с учётом русско-латинской фонетики.
+
+    Основной запрос идёт всегда первым; варианты (транслитерация кириллицы,
+    «&»→and, обратная транслитерация латиницы) долетают ТОЛЬКО если по основному
+    ничего нет или совпадение слабое — русский путь не получает лишних вызовов,
+    когда каталог и так ответил в точку. Возвращает (лучший, похожесть)."""
+    results, score = await _search_variants(c, query, service, mt, limit)
+    if results and score >= accepted_score(len(query.split())):
+        return max(results, key=lambda it: _match_score(query, it)), score
+    variants = [v for v in query_variants(query) if v.casefold() != query.casefold()]
+    if not variants:
+        return (max(results, key=lambda it: _match_score(query, it)), score) if results else ({}, score)
+    floor = accepted_score(len(query.split()))
+    got_raw = await asyncio.gather(*(_search_variants(c, v, service, mt, limit)
+                                     for v in variants))
+    # догадку берём только если она ЯВНО лучше исходного запроса и дотягивает до
+    # порога похожести: иначе промах транслитерации («basty» вместо «басты»)
+    # вытащил бы чужой релиз вместо честного «не нашёл»
+    best_text, best_items, best_score = query, results, score
+    for text, (items, sc) in zip(variants, got_raw):
+        if items and sc > best_score and sc >= floor:
+            best_text, best_items, best_score = text, items, sc
+    if not best_items:
+        return ({}, score)
+    return max(best_items, key=lambda it: _match_score(best_text, it)), best_score
+
+
+async def _lyrics_best(c, query: str):
+    """Текст песни: сначала по исходной строке, при промахе — по фонетике.
+
+    /api/lyrics сам ищет по названию и он не быстрый, поэтому варианты идут
+    последовательно и их мало: остановка на первом непустом ответе."""
+    for text in [query] + query_variants(query, budget=2):
+        try:
+            r = await c.get("/api/lyrics", params={"track": text})
+        except Exception:  # noqa: BLE001
+            continue
+        if r.status_code >= 400:
+            continue
+        data = r.json() or {}
+        body = _plain_lyrics(data)
+        if body:
+            return body, data
+    return "", {}
+
+
 async def execute(intent: Intent, base_url: str = "http://127.0.0.1:7799",
                   config: dict | None = None, cookie: str = "") -> Reply:
     """Выполнить команду через REST Ripster. Возвращает Reply с речью (RU)."""
@@ -379,7 +819,11 @@ async def execute(intent: Intent, base_url: str = "http://127.0.0.1:7799",
                 return Reply(True, f"В очереди {n} задач." if n else "Очередь пуста.",
                              {"count": n})
 
-            if a in ("next", "prev", "play"):
+            # ВАЖНО: голый «play» (тумблер) — только когда НЕЧЕГО искать.
+            # «включи дафт панк» = play С query → проваливается ниже в каталог
+            # (поиск + воспроизведение), иначе раньше возвращался голый тумблер
+            # «Включаю.» и в пустом плеере ничего не играло (жалоба 19.10.2026).
+            if a == "next" or a == "prev" or (a == "play" and not intent.query):
                 # Плеер живёт во фронтенде: сервер не трогает его напрямую, а
                 # возвращает ДЕЙСТВИЕ — страница (voice_ui.js) выполнит его на
                 # своём плеере. Так голос управляет воспроизведением без WS-моста.
@@ -393,12 +837,9 @@ async def execute(intent: Intent, base_url: str = "http://127.0.0.1:7799",
                     return Reply(False, "Не расслышал, что искать.")
                 svc = intent.service or _default_service(config)
                 mt = intent.media_type if intent.media_type in ("album", "track", "playlist", "artist") else "album"
-                r = await c.get("/api/search", params={"q": intent.query, "service": svc,
-                                                        "type": mt, "limit": 5})
-                results = (r.json() or {}).get("results") or [] if r.status_code < 400 else []
-                if not results:
+                top, _score = await _find_release(c, intent.query, svc, mt, 5)
+                if not top:
                     return Reply(False, f"Ничего не нашёл по запросу «{intent.query}» в {svc}.")
-                top = results[0]
                 title = top.get("title") or top.get("name") or intent.query
                 artist = top.get("artist") or top.get("artist_name") or ""
                 who = f"{artist} — {title}" if artist else title
@@ -408,7 +849,19 @@ async def execute(intent: Intent, base_url: str = "http://127.0.0.1:7799",
 
                 url = top.get("url") or top.get("link") or ""
                 if not url:
-                    return Reply(False, f"Нашёл «{who}», но без ссылки на скачивание.")
+                    return Reply(False, f"Нашёл «{who}», но без ссылки.")
+
+                # «включи X» = воспроизвести в плеере страницы, НЕ ставить на
+                # скачивание. Клиент (voice_ui.js) вызовет playRelease(...) —
+                # тот же путь, что ▶ в поиске (expand релиза + старт превью).
+                if a == "play":
+                    cover = (top.get("cover") or top.get("artwork")
+                             or top.get("image") or top.get("cover_url") or "")
+                    return Reply(True, f"Включаю: {who}.",
+                                 {"player_action": "play_release", "service": svc,
+                                  "url": url, "title": title, "artist": artist,
+                                  "cover": cover})
+
                 q_id = _service_quality(svc, intent.quality, config)
                 body = {"url": url}
                 if q_id:
@@ -430,15 +883,9 @@ async def execute(intent: Intent, base_url: str = "http://127.0.0.1:7799",
                 found: list[str] = []
                 date = ""
                 for svc in svcs:
-                    try:
-                        r = await c.get("/api/search", params={
-                            "q": intent.query, "service": svc, "type": mt, "limit": 1})
-                        res = (r.json() or {}).get("results") or [] if r.status_code < 400 else []
-                    except Exception:
-                        res = []
-                    if res:
+                    top, _sc = await _find_release(c, intent.query, svc, mt, 1)
+                    if top:
                         found.append(svc)
-                        top = res[0]
                         date = date or str(top.get("release_date") or top.get("date")
                                            or top.get("year") or "")
                 if not found:
@@ -451,9 +898,7 @@ async def execute(intent: Intent, base_url: str = "http://127.0.0.1:7799",
             if a == "lyrics":
                 if not intent.query:
                     return Reply(False, "Какую песню зачитать? Назови артиста и название.")
-                r = await c.get("/api/lyrics", params={"track": intent.query})
-                data = (r.json() or {}) if r.status_code < 400 else {}
-                text_ly = _plain_lyrics(data)
+                text_ly, data = await _lyrics_best(c, intent.query)
                 if not text_ly:
                     return Reply(False, f"Текста для «{intent.query}» не нашёл.")
                 return Reply(True, text_ly,
@@ -466,12 +911,10 @@ async def execute(intent: Intent, base_url: str = "http://127.0.0.1:7799",
                 svc = intent.service or _default_service(config)
                 mt = intent.media_type if intent.media_type in (
                     "album", "track", "playlist", "artist") else "track"
-                r = await c.get("/api/search", params={
-                    "q": intent.query, "service": svc, "type": mt, "limit": 1})
-                res = (r.json() or {}).get("results") or [] if r.status_code < 400 else []
-                if not res:
+                top, _sc = await _find_release(c, intent.query, svc, mt, 1)
+                if not top:
                     return Reply(False, f"«{intent.query}» не нашёл в {svc}.")
-                return _facts_reply(res[0], intent.query)
+                return _facts_reply(top, intent.query)
 
             return Reply(False, "Не понял команду. Скажи, например: «скачай альбом … в FLAC».")
     except Exception as e:
