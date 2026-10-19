@@ -434,7 +434,14 @@ html.touch body{min-width:0}
 html.touch .app{width:100%;min-width:0;grid-template-columns:minmax(0,1fr);
   grid-template-rows:48px minmax(0,1fr)}
 html.touch #preview-player{min-width:0}
-html.touch .sidebar{display:none;max-width:min(265px,86vw)}
+/* Панель на тач-устройстве — выезжающий ящик (как в @media 699px, но по тачу,
+   а не по ширине: на телефоне с широким вьюпортом 699px-ветка не срабатывает,
+   и без этих правил оверлей темнил экран, а панель оставалась вне потока —
+   жалоба 19.10.2026 «панель вылазит где-то вне рабочей поверхности»). */
+html.touch .sidebar{display:none;position:fixed;top:0;bottom:0;left:0;width:265px;
+  max-width:min(265px,86vw);z-index:1000;box-shadow:10px 0 40px rgba(0,0,0,.65);
+  border-right:1px solid var(--border2);overflow:hidden}
+html.touch .sidebar.open{display:flex}
 html.touch .main{grid-column:1;padding-bottom:56px}
 html.touch .topbar{height:48px;padding:0 10px;gap:7px;grid-column:1}
 html.touch .mobile-tabbar{display:flex!important;position:fixed;bottom:0;left:0;right:0;
