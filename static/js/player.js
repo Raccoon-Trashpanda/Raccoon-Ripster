@@ -3647,10 +3647,16 @@ function _lrcInjectCss(){
   const s = document.createElement('style');
   s.id = 'lrc-style';
   s.textContent = [
-    '#fp-lyrics-body{padding:2px 0 42vh}',
+    // Симметричные отступы: панель не выше 60vh, значит 32vh сверху и снизу
+    // всегда хватает, чтобы любая строка — и первая, и последняя — доехала до
+    // центра. Без верхнего отступа первые строки центрироваться не могут.
+    '#fp-lyrics-body{padding:32vh 0}',
+    // font-size НЕ анимируем: из-за перехода высота строки растёт ПЛАВНО, и
+    // цель прокрутки, посчитанная до роста, уезжает на ~50px (замер 19.10 —
+    // активная строка вставала не в центр, а на 27px ниже). Цвет и прозрачность
+    // переходят, геометрия — стоит.
     '.lrc-line{font-size:16px;line-height:1.4;color:rgba(255,255,255,.48);',
-    'transition:color .25s ease-out,opacity .25s ease-out,',
-    'font-size .28s ease-out,transform .28s ease-out}',
+    'transition:color .25s ease-out,opacity .25s ease-out}',
     '.lrc-line.lrc-on{font-size:26px;font-weight:700;color:#fff;opacity:1;transform:none}',
     // Прожитые строки тише будущих: взгляд читает сверху вниз, как в Apple.
     '.lrc-line.lrc-past{opacity:.26}',
@@ -3663,17 +3669,30 @@ _lrcInjectCss();
 
 // ── Автоскролл: активная строка держится по ЦЕНТРУ окна панели ───────────────
 // scrollIntoView({block:'center'}) центрирует строку по вьюпорту СТРАНИЦЫ, а не
-// по прокручиваемому блоку текста, и трогает всех предков сразу. Считаем offset
-// сами и крутим один scrollTop панели; easeOutCubic ~0.65с — плавный перелёт,
-// как в Apple. Дальний прыжок (перемотка) и prefers-reduced-motion — без анимации.
+// по прокручиваемому блоку текста, и трогает всех предков сразу.
+//
+// offsetTop здесь — в координатах ПРОКРУТКИ (не зависит от scrollTop и от
+// transform-предков, в отличие от разностей getBoundingClientRect, которые в
+// этом поддереве врут). Значит центр строки виден на (offsetTop − scrollTop +
+// h/2), и чтобы до него докрутить, над первой строкой обязано быть свободное
+// место: без верхнего отступа первые строки физически не могли выехать к центру
+// (замер 19.10: для строки 2 требовался scrollTop −114, скролл упирается в 0).
 const _lrcScroll = { raf: 0 };
+function _lrcTopIn(node, stop){
+  let y = 0, e = node;
+  while (e && e !== stop) { y += e.offsetTop; e = e.offsetParent; }
+  return e ? y : null;   // null — панели нет среди предков: центр не гарантируем
+}
 function _lrcCenterInto(panel, el, instant){
   if (!panel || !el) return;
   const ph = panel.clientHeight; if (!ph) return;
-  const target = Math.max(0, el.offsetTop + el.offsetHeight / 2 - ph / 2);
+  const pos = _lrcTopIn(el, panel); if (pos === null) return;
+  const center = pos + el.offsetHeight / 2;
+  const target = Math.max(0, Math.min(center - ph / 2,
+                                      Math.max(0, panel.scrollHeight - ph)));
   const from = panel.scrollTop, delta = target - from;
   if (_lrcScroll.raf) { cancelAnimationFrame(_lrcScroll.raf); _lrcScroll.raf = 0; }
-  if (instant || Math.abs(delta) > ph * 2 ||
+  if (instant ||
       (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
     panel.scrollTop = target; return;
   }
