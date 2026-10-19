@@ -650,15 +650,15 @@ def _last_reason(log_text: str, total: int) -> str:
         if any(k in low for k in ("fail", "error", "unavailable", "warning",
                                   "not found", "no codec", "invalid", "denied",
                                   "unable", "cannot", "не удалось")):
-            # «no codec found» — РОДОВАЯ формулировка загрузчика: в манифесте
-            # релиза нет запрошенного варианта. Для гостя это шифр (@djmakwill
-            # 19.10.2026 получил голое «Failed to extract info from manifest: no
-            # codec found» на сингле). Сырую строку сохраняем (её ждёт пин
-            # test_zero_of_n…), но добавляем человеческий разбор. НЕ утверждаем
-            # «нет lossless»: та же строка выходит и в AAC/Atmos-режиме, когда нет
-            # именно запрошенного кодека, поэтому совет — нейтральный (сменить
-            # качество / взять оригинальный релиз вместо spatial-переиздания).
-            if "no codec" in low:
+            # Нет ALAC-потока — для гостя шифр (@djmakwill 19.10.2026 получил
+            # голое «Failed to extract info from manifest: no codec found» на
+            # сингле). Новый main.go пишет конкретное «no lossless (ALAC) stream»,
+            # старые бинари (и публичные сборки) ещё шлют родовое «no codec
+            # found» — ловим оба. Сырую строку сохраняем (её ждёт пин
+            # test_zero_of_n…), но добавляем человеческий разбор. Режимы AAC/Atmos
+            # шлют самодостаточные «no matching AAC / no Dolby Atmos stream» и под
+            # условие не попадают — ложного совета «ставь AAC» не будет.
+            if "no codec" in low or "no lossless" in low or "no alac" in low:
                 return (f"Apple: {line[:200]} — запрошенного качества нет в этом "
                         "релизе (частый случай: spatial-переиздание «… Edition» "
                         "только в Dolby Atmos). Поменяй качество (Настройки → "
