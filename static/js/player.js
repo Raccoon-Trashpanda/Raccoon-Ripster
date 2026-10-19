@@ -3638,6 +3638,55 @@ function fpSetSleep(minutes) {
 const _LRC = { lines: [], words: [], plain: '', activeIdx: -1, wordKey: '', fetchKey: '', open: false, has: false, lastCur: 0 };
 let _lrcRaf = 0;
 
+// Стили текстовки живут здесь, а не в main.css: этот файл — единственный
+// владелец визуала лирики. .lrc-line нигде больше не описана (в main.css только
+// .lrc-cd), так что селектор ниже — единственный источник и inline-стилей из
+// прошлой версии не перебивает.
+function _lrcInjectCss(){
+  if (document.getElementById('lrc-style')) return;
+  const s = document.createElement('style');
+  s.id = 'lrc-style';
+  s.textContent = [
+    '#fp-lyrics-body{padding:2px 0 42vh}',
+    '.lrc-line{font-size:16px;line-height:1.4;color:rgba(255,255,255,.48);',
+    'transition:color .25s ease-out,opacity .25s ease-out,',
+    'font-size .28s ease-out,transform .28s ease-out}',
+    '.lrc-line.lrc-on{font-size:26px;font-weight:700;color:#fff;opacity:1;transform:none}',
+    // Прожитые строки тише будущих: взгляд читает сверху вниз, как в Apple.
+    '.lrc-line.lrc-past{opacity:.26}',
+    '.lrc-line.lrc-ws .lrc-w{color:inherit}',
+    '.lrc-line.lrc-ws.lrc-on .lrc-w{color:#fff}',
+  ].join('\n');
+  document.head.appendChild(s);
+}
+_lrcInjectCss();
+
+// ── Автоскролл: активная строка держится по ЦЕНТРУ окна панели ───────────────
+// scrollIntoView({block:'center'}) центрирует строку по вьюпорту СТРАНИЦЫ, а не
+// по прокручиваемому блоку текста, и трогает всех предков сразу. Считаем offset
+// сами и крутим один scrollTop панели; easeOutCubic ~0.65с — плавный перелёт,
+// как в Apple. Дальний прыжок (перемотка) и prefers-reduced-motion — без анимации.
+const _lrcScroll = { raf: 0 };
+function _lrcCenterInto(panel, el, instant){
+  if (!panel || !el) return;
+  const ph = panel.clientHeight; if (!ph) return;
+  const target = Math.max(0, el.offsetTop + el.offsetHeight / 2 - ph / 2);
+  const from = panel.scrollTop, delta = target - from;
+  if (_lrcScroll.raf) { cancelAnimationFrame(_lrcScroll.raf); _lrcScroll.raf = 0; }
+  if (instant || Math.abs(delta) > ph * 2 ||
+      (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+    panel.scrollTop = target; return;
+  }
+  if (Math.abs(delta) < 2) return;
+  const DUR = 650, t0 = performance.now();
+  const step = (now) => {
+    const p = Math.min(1, (now - t0) / DUR);
+    panel.scrollTop = from + delta * (1 - Math.pow(1 - p, 3));
+    _lrcScroll.raf = p < 1 ? requestAnimationFrame(step) : 0;
+  };
+  _lrcScroll.raf = requestAnimationFrame(step);
+}
+
 function _lrcBtn() { return document.getElementById('fp-lyrics-btn'); }
 
 // Кнопка «Текст» не должна обещать то, чего нет: если у трека текста не нашлось,
@@ -3649,18 +3698,18 @@ function _lrcSetAvail(has) {
   if (b) b.classList.toggle('fp-pill--off', !has);
 }
 
-// Текущая позиция (сек) и факт воспроизведения — из любого активного движка.
+// Текущая позиция (сек) и факт воспроизведения — из ЕДИНОГО источника плеера.
+// Раньше тут была своя неполная пара: она НЕ знала про нативный движок (_NA) и
+// спотыкалась на устаревшем _WA.curSource (возвращала «пауза» для чужого трека),
+// из-за чего на мобиле currentTime читался как 0 → активная строка -1 → весь
+// текст оставался тусклым и «неактивным» (жалоба 19.10.2026, FLAC «Месяц»).
+// _ppNowTime() — тот же источник, что ведёт счётчик времени в баре плеера:
+// покрывает _NA, _WA, видео и pp-audio с правильными guard'ами (!paused).
 function _lrcNowSec() {
-  try { if (_waEnabled() && _WA && _WA.curSource) return _waCurrentTime(); } catch (_) {}
-  try { const v = Preview && Preview._fpsEl; if (v && v.src) return v.currentTime || 0; } catch (_) {}
-  const b = document.getElementById('bbc-audio'); if (b && b.src) return b.currentTime || 0;
-  const a = document.getElementById('pp-audio'); return (a && a.src) ? (a.currentTime || 0) : 0;
+  try { return _ppNowTime().cur || 0; } catch (_) { return 0; }
 }
 function _lrcPlaying() {
-  try { if (_waEnabled() && _WA && _WA.curSource) return !_waIsPaused(); } catch (_) {}
-  const a = document.getElementById('pp-audio'); if (a && a.src) return !a.paused;
-  const v = Preview && Preview._fpsEl; if (v && v.src) return !v.paused;
-  return false;
+  try { return !!_ppNowTime().loaded; } catch (_) { return false; }
 }
 
 // Караоке запаздывало, потому что висело на событии timeupdate (~4 раза/сек).
@@ -3689,6 +3738,7 @@ function fpToggleLyrics() {
     panel.style.transform = 'translateY(100%)';
     setTimeout(() => { panel.style.display = 'none'; }, 320);
     _lrcStopRaf();
+    if (_lrcScroll.raf) { cancelAnimationFrame(_lrcScroll.raf); _lrcScroll.raf = 0; }
   }
   const btn = _lrcBtn();
   if (btn) btn.classList.toggle('active', _LRC.open);
@@ -3773,13 +3823,13 @@ function _renderLrcBody() {
   if (_LRC.words.length) {
     body.innerHTML = cd + _LRC.words.map((ln, i) => {
       const inner = (ln.words || []).map((w, j) =>
-        `<span class="lrc-w" data-li="${i}" data-wi="${j}" style="transition:color .12s ease-out">${esc(w.w)}</span>${w.sp ? ' ' : ''}`
+        `<span class="lrc-w" data-li="${i}" data-wi="${j}">${esc(w.w)}</span>${w.sp ? ' ' : ''}`
       ).join('') || '·';
-      return `<div class="lrc-line" data-i="${i}" style="padding:7px 0;color:rgba(255,255,255,.4);transition:opacity .2s,transform .2s,font-size .2s">${inner}</div>`;
+      return `<div class="lrc-line lrc-ws" data-i="${i}">${inner}</div>`;
     }).join('');
   } else if (_LRC.lines.length) {
     body.innerHTML = cd + _LRC.lines.map((l, i) =>
-      `<div class="lrc-line" data-i="${i}" style="padding:7px 0;color:rgba(255,255,255,.4);transition:opacity .2s,transform .2s,color .2s,font-size .2s">${esc(l.text || '·')}</div>`
+      `<div class="lrc-line" data-i="${i}">${esc(l.text || '·')}</div>`
     ).join('');
   } else if (_LRC.plain) {
     body.innerHTML = `<div style="white-space:pre-wrap;text-align:left">${esc(_LRC.plain)}</div>`;
@@ -3819,8 +3869,22 @@ function _lrcGap(body, idx, cur) {
     const nl = body.querySelector(`.lrc-line[data-i="${idx < 0 ? 0 : idx + 1}"]`);
     if (nl && cd.nextElementSibling !== nl) nl.before(cd);
     cd.querySelectorAll('i').forEach((d, i) => d.style.opacity = i < lit ? '1' : '.2');
-    if (!was) { try { cd.scrollIntoView({behavior: 'smooth', block: 'center'}); } catch (_) {} }
+    // Отсчёт живёт перед будущей строкой: без перестановки узла центр считается
+    // по ней, а не по самому отсчёту.
+    if (!was) _lrcCenterInto(body.parentElement, nl, false);
   }
+}
+
+// Три состояния строки, как в Apple: активная — крупная и яркая, будущие —
+// обычные, прожитые — самые тихие. Классы вместо inline-стилей: иначе
+// inline перебивает правила инъекции выше.
+function _lrcStyleLine(el, state){
+  el.classList.toggle('lrc-on',   state === 'on');
+  el.classList.toggle('lrc-past', state === 'past');
+  if (state !== 'on') { el.style.fontSize = ''; el.style.fontWeight = ''; el.style.transform = ''; return; }
+  el.style.fontSize = '26px';
+  el.style.fontWeight = '700';
+  el.style.transform = 'none';
 }
 
 function _lrcSyncTick(currentTime) {
@@ -3837,16 +3901,17 @@ function _lrcSyncTick(currentTime) {
   _lrcGap(body, idx, currentTime);
   if (idx === _LRC.activeIdx) return;
   _LRC.activeIdx = idx;
-  const lines = body.querySelectorAll('.lrc-line');
-  lines.forEach((el, i) => {
-    const on = i === idx;
-    el.style.color = on ? '#fff' : 'rgba(255,255,255,.4)';
-    el.style.fontSize = on ? '22px' : '15px';
-    el.style.fontWeight = on ? '700' : '500';
-    el.style.transform = on ? 'scale(1)' : 'scale(.97)';
-    el.style.opacity = on ? '1' : '.5';
-    if (on) el.scrollIntoView({behavior: 'smooth', block: 'center'});
-  });
+  // Индексы — по data-i, а не по порядку обхода: отсчёт переставляет узлы
+  // внутри body, и позиционный forEach дал бы неверное «прожита/будущая».
+  const arr = _LRC.lines.length;
+  for (let i = 0; i < arr; i++) {
+    const el = body.querySelector(`.lrc-line[data-i="${i}"]`);
+    if (el) _lrcStyleLine(el, i === idx ? 'on' : (i < idx ? 'past' : 'future'));
+  }
+  const anchor = body.querySelector(`.lrc-line[data-i="${Math.max(0, idx)}"]`);
+  // idx < 0 — вступление: центрируем ближайшую будущую строку, чтобы к её
+  // началу текст уже стоял по центру и не ехал через весь блок.
+  _lrcCenterInto(body.parentElement, anchor, false);
 }
 // Пословное караоке: спетые слова белым, текущее — акцентом, будущие тусклые.
 // Тайминги слов в МС, currentTime в секундах. Активная строка крупнее.
@@ -3862,18 +3927,17 @@ function _lrcWordTick(currentTime) {
   _lrcGap(body, idx, currentTime);
   if (idx !== _LRC.activeIdx) {
     _LRC.activeIdx = idx; _LRC.wordKey = '';
-    const lines = body.querySelectorAll('.lrc-line');
-    lines.forEach((el, i) => {
-      const on = i === idx;
-      el.style.fontSize = on ? '22px' : '15px';
-      el.style.fontWeight = on ? '700' : '500';
-      el.style.transform = on ? 'scale(1)' : 'scale(.96)';
-      el.style.opacity = on ? '1' : '.35';
-      if (on) el.scrollIntoView({behavior: 'smooth', block: 'center'});
+    const arr = _LRC.words.length;
+    for (let i = 0; i < arr; i++) {
+      const el = body.querySelector(`.lrc-line[data-i="${i}"]`);
+      if (!el) continue;
+      _lrcStyleLine(el, i === idx ? 'on' : (i < idx ? 'past' : 'future'));
       // Слова НЕактивных строк гасим — иначе после перемотки прошлые строки
       // остаются подсвеченными и текст выглядит случайным.
-      else el.querySelectorAll('.lrc-w').forEach(w => w.style.color = 'rgba(255,255,255,.4)');
-    });
+      if (i !== idx) el.querySelectorAll('.lrc-w').forEach(w => w.style.color = '');
+    }
+    const anchor = body.querySelector(`.lrc-line[data-i="${Math.max(0, idx)}"]`);
+    _lrcCenterInto(body.parentElement, anchor, false);
   }
   if (idx < 0) return;
   // Грубый шаг времени (80мс), чтобы не трогать DOM каждый кадр без изменений.
@@ -3887,7 +3951,9 @@ function _lrcWordTick(currentTime) {
   ws.forEach((el, j) => {
     const w = wl[j]; if (!w) return;
     const end = (w.t || 0) + (w.d || 0);
-    if (ms >= end) el.style.color = '#fff';
+    // Спетое — сбрасываем на inherit: пусть цвет берёт от состояния строки
+    // (у активной это белый), а не второй белый поверх неё.
+    if (ms >= end) el.style.color = '';
     else if (ms >= (w.t || 0)) el.style.color = 'var(--accent, #ff6b8b)';
     else el.style.color = 'rgba(255,255,255,.4)';
   });
