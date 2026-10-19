@@ -1572,9 +1572,23 @@ async def services_status(request: Request):
             pass
         return _has("spotify-sp-dc") or _has("spotify-client-id")
 
+    # Qobuz: живая запись в пуле `qobuz-accounts` делает сервис доступным даже при
+    # ПУСТОМ primary. Раньше здесь стоял голый `_has("qobuz-auth-token")`, и при
+    # пустом primary панель/pr-селектор красили Qobuz unavailable, пока рабочие
+    # учётки из пула качали (29.10.2026). Быстрая проверка без сети: только наличие
+    # пригодной учётки (см. qobuz_pool.has_live_account).
+    def _qobuz_available() -> bool:
+        if _has("qobuz-auth-token") or _has("qobuz-email"):
+            return True
+        try:
+            from ripster import qobuz_pool as _qp
+            return _qp.has_live_account({**config, **eff})
+        except Exception:
+            return False
+
     own = {
         "apple":      True,   # iTunes public API — always searchable
-        "qobuz":      _has("qobuz-auth-token"),
+        "qobuz":      _qobuz_available(),
         "deezer":     _has("deezer-arl"),
         "tidal":      _has("tidal-token"),
         "spotify":    _spotify_available(),
@@ -1583,6 +1597,7 @@ async def services_status(request: Request):
         "yandex":     _has("yandex-token"),
         "bbc":        True,   # BBC Sounds public API — no credentials needed
         "jiosaavn":   True,   # JioSaavn public web API — no login at all
+        "youtube":    True,   # YouTube через yt-dlp — публичный, ключи не нужны
     }
     # Режим источника (свои ключи / Премиум / оба): см. ripster/source_mode.py.
     from ripster import source_mode as _sm
