@@ -161,6 +161,19 @@ def _caller_authorized(request: Request) -> bool:
     return False
 
 
+def _owner_request(request: Request) -> bool:
+    """Владелец этого сервера — локальный браузер ИЛИ его сессия. Голос это его
+    инструмент, поэтому премиум-гейт его НЕ касается (баг 19.10: владелец через
+    туннель получал «нужен премиум» на собственном сервере)."""
+    if _is_loopback(request):
+        return True
+    try:
+        from ripster import auth as _auth
+        return bool(_auth.is_owner_request(request))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _intent_dict(it: "_vi.Intent") -> dict:
     return {"action": it.action, "query": it.query, "quality": it.quality,
             "service": it.service, "media_type": it.media_type}
@@ -204,7 +217,7 @@ async def voice_listen(body: dict, request: Request):
     cfg = _s.get("config") or {}
     if not _caller_authorized(request):
         return {"ok": False, "forbidden": True, "speech": "Нет доступа к голосу."}
-    if not _voice_enabled(cfg):
+    if not (_voice_enabled(cfg) or _owner_request(request)):
         # Инертно, не ошибка: фича есть везде, но без премиума молчит.
         return {"ok": False, "premium_required": True,
                 "speech": "Голосовой помощник доступен в премиуме."}
@@ -260,7 +273,7 @@ async def voice_speak(body: dict, request: Request):
     if not _caller_authorized(request):
         return Response(status_code=403, media_type="application/json",
                         content=b'{"ok":false,"forbidden":true}')
-    if not _voice_enabled(cfg):
+    if not (_voice_enabled(cfg) or _owner_request(request)):
         return Response(status_code=402, media_type="application/json",
                         content=b'{"ok":false,"premium_required":true}')
 
