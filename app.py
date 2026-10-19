@@ -287,7 +287,7 @@ APP_VERSION = "3.0.0"
 # tags (e.g. "1.0.6"). Kept separate from the internal APP_VERSION (3.x) so the two
 # version lines don't collide. MUST be bumped together with
 # github_setup/installer/ripster.iss AppVersion on every packaged build.
-RELEASE_VERSION = "3.9.7"
+RELEASE_VERSION = "3.9.8"
 try:
     import hashlib as _hlib
     APP_BUILD = _hlib.sha256(open(__file__, "rb").read()).hexdigest()[:8]
@@ -1401,6 +1401,15 @@ except Exception as _e:
 # Замер 05.09.2026: WASAPI exclusive берёт 44.1/48/96 кГц, shared — только 48,
 # то есть web-плеер физически не может отдать частоту файла без пересчёта.
 _audio_routes.install(app, _ctx)
+# Голосовое управление: текст команды → действие по REST (intent-роутер) + ASR/TTS.
+# Голос МЁРТВ без премиума; облачный слой _voice/ (секрет) в сборку НЕ входит —
+# премиум-ПК релеит /api/voice/* на сервер владельца. Инертно, если нет ни слоя,
+# ни активного премиума.
+try:
+    from ripster.routes import voice as _voice_routes
+    _voice_routes.install(app, _ctx)
+except Exception as _e:
+    print(f"[voice] route install skipped: {type(_e).__name__}: {_e}", flush=True)
 # Diagnostics telemetry: tester builds forward warn/error to the owner. configure()
 # mints an anon instance id; the ingest endpoint is PUBLIC (token-gated) so tester
 # builds can reach it over the tunnel. The forwarder task is started in startup.

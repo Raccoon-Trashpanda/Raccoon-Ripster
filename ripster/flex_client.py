@@ -259,6 +259,41 @@ async def report(report_id: str | None, ok: bool, code: str = "") -> None:
         pass
 
 
+async def voice_relay(path: str, json_body: dict, *, want_bytes: bool = False,
+                      timeout: float = 45):
+    """Релей голосового вызова на сервер владельца (премиум-ПК без локального
+    слоя `_voice/`). Секрет SpeechKit остаётся на сервере владельца — клиент
+    шлёт аудио/текст и получает результат, извлекать нечего.
+
+    want_bytes=False → dict (ASR: {ok,text}); True → (bytes, content_type) для
+    TTS-звука. Авторизация — device-токен этого ПК (Bearer), как у getUrl."""
+    headers = _auth()
+    last: Exception | None = None
+    async with httpx.AsyncClient(timeout=timeout) as c:
+        for base in candidates():
+            try:
+                r = await c.post(f"{base}{path}", headers=headers, json=json_body)
+            except Exception as e:
+                last = e
+                continue
+            if r.status_code == 200:
+                with _lock:
+                    if _state.get("last_good") != base:
+                        _state["last_good"] = base
+                        _save()
+                if want_bytes:
+                    return r.content, r.headers.get("content-type", "audio/ogg")
+                return r.json()
+            try:
+                is_ours = bool(r.json().get("error"))
+            except Exception:
+                is_ours = False
+            if is_ours:
+                raise _err(r)
+            last = RuntimeError(f"HTTP {r.status_code}")
+    raise FlexClientError("unreachable", type(last).__name__ if last else "")
+
+
 def resolve_url(path: str) -> str:
     """Относительный путь proxy-потока → полный URL на последнем рабочем адресе."""
     if path.startswith("http"):
