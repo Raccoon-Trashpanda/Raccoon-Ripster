@@ -380,11 +380,12 @@ async def execute(intent: Intent, base_url: str = "http://127.0.0.1:7799",
                              {"count": n})
 
             if a in ("next", "prev", "play"):
-                # Плеер живёт во фронтенде (WebSocket). Серверного REST для
-                # next/prev/play плеера нет — нужен мост WS-команды в страницу.
-                # TODO(player-ws): послать команду в активную вкладку через /ws.
-                return Reply(False, "Управление плеером голосом подключу через мост со страницей — пока не готово.",
-                             {"needs": "player-ws-bridge"})
+                # Плеер живёт во фронтенде: сервер не трогает его напрямую, а
+                # возвращает ДЕЙСТВИЕ — страница (voice_ui.js) выполнит его на
+                # своём плеере. Так голос управляет воспроизведением без WS-моста.
+                _psay = {"next": "Следующий трек.", "prev": "Предыдущий трек.",
+                         "play": "Включаю."}
+                return Reply(True, _psay.get(a, "Готово."), {"player_action": a})
 
             # search / download / play(каталожное «включи альбом X»)
             if a in ("search", "download", "play"):
