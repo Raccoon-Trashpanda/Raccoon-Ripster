@@ -174,8 +174,26 @@
       say('🗣 ' + res.text, true);
       var cmd = await api('POST', '/api/voice/command', { text: res.text, execute: true });
       var speech = (cmd && cmd.speech) || '';
-      if (speech) { say('💬 ' + speech, true); await speak(speech); }
-      else { say('🗣 ' + res.text); }
+      // Голос командует плеером: сервер вернул player_action в reply.data —
+      // выполняем на странице-плеере (next/prev/play).
+      try {
+        var reps = (cmd && cmd.replies) || [];
+        for (var i = 0; i < reps.length; i++) {
+          var pa = reps[i] && reps[i].data && reps[i].data.player_action;
+          if (pa === 'next' && typeof previewNext === 'function') previewNext();
+          else if (pa === 'prev' && typeof previewPrev === 'function') previewPrev();
+          else if (pa === 'play' && typeof previewToggle === 'function') previewToggle();
+        }
+      } catch (e) {}
+      if (speech) {
+        say('💬 ' + speech, true);
+        await speak(speech);
+        // авто-скрытие после озвучки — окно не должно висеть (жалоба 19.10.2026)
+        if (say._t) clearTimeout(say._t);
+        say._t = setTimeout(function () {
+          var p = document.getElementById('rip-voice-pop'); if (p) p.classList.remove('show');
+        }, 2500);
+      } else { say('🗣 ' + res.text); }
     } catch (e) {
       say(tr('voice.error'));
     } finally { _busy = false; }
