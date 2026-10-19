@@ -18,6 +18,13 @@ Endpoints
     POST /api/voice/speak     { text, voice?, lang?, fmt? }
       → бинарный звук (audio/ogg|mpeg|…)      TTS на сервере владельца.
 
+    POST /api/voice/token     { device_uuid?, ttl? }
+      → { ok, token, expires_at, ttl, credential_id }   эфемерный токен голоса.
+        Клиент, у которого нет токена, получает голосовые эндпоинты по обычному
+        гейту; токен — это то, чем клиент может МАХАТЬСЯ, и в нём нет рабочего
+        ключа. Выдачу ведёт ripster/voice_keyvault.py; ключ и алгоритм минта —
+        только в `_voice/`.
+
 ПРИНЦИП (владелец 19.10): голос присутствует в КАЖДОМ продукте, но МЁРТВ без
 премиума — `/listen` и `/speak` активны только когда активен премиум-ключ
 (`flex_client.is_active()`) ИЛИ владелец включил `voice-assistant-enabled` для
@@ -26,7 +33,9 @@ Endpoints
 каких-либо секретов, грузит слой по пути, если он есть. Где слоя нет (любая
 отгружаемая сборка) — голос инертен сам собой, следов не остаётся. Расчёт идёт
 на сервере: клиент шлёт аудио/текст и получает результат — извлекать из клиента
-нечего.
+нечего. С 19.10 это закреплено эндпоинтом `/api/voice/token`: клиент машется
+короткоживущим эфемерным токеном (`ripster/voice_keyvault.py`), рабочий ключ
+голосового провайдера остаётся в `_voice/` на сервере и наружу не ездит никогда.
 
 Исполнение команд идёт поверх СОБСТВЕННОГО REST Ripster (этот же сервер): кука
 владельца пробрасывается из входящего запроса, чтобы self-вызовы были
@@ -43,6 +52,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
 from ripster import voice_intent as _vi
+from ripster import voice_keyvault as _vk
 
 router = APIRouter()
 
@@ -135,13 +145,32 @@ def _is_loopback(request: Request) -> bool:
     return host in ("127.0.0.1", "::1", "localhost")
 
 
+def _ephemeral_device(request: Request) -> str:
+    """device_uuid, которому выдан эфемерный токен из Authorization, иначе ''.
+
+    Проверка — на сервере (`voice_keyvault` → слой `_voice/`); подпись токена и
+    рабочий ключ клиенту не отдаются никогда, здесь только «узнали — запомнили,
+    за кого счётчик»."""
+    auth = request.headers.get("authorization", "")
+    if auth.startswith("Bearer ") and _vk.available(_s.get("base_dir") or "."):
+        try:
+            res = _vk.verify_token(auth[7:].strip(), "",
+                                   base_dir=_s.get("base_dir") or ".")
+            if res.get("ok"):
+                return str(res.get("device") or "")
+        except Exception:  # noqa: BLE001 — чужая подпись не привилегия, а отказ
+            return ""
+    return ""
+
+
 def _caller_authorized(request: Request) -> bool:
     """Кто вправе звать голос на ЭТОМ сервере.
 
     Локальный браузер (loopback) — свой же интерфейс; владелец — по сессии;
-    премиум-устройство — по flex device-токену (Bearer), это релей с ПК тестера.
-    Так публичный сервер владельца не даёт чужому задёргать голосовой движок, а
-    локальный UX на любом ПК работает без токена в браузере."""
+    премиум-устройство — по flex device-токену ИЛИ по эфемерному токену, выданному
+    `/api/voice/token` (в нём нет рабочего ключа, и живёт он минуты). Так публичный
+    сервер владельца не даёт чужому задёргать голосовой движок, а локальный UX на
+    любом ПК работает без токена в браузере."""
     if _is_loopback(request):
         return True
     try:
@@ -150,6 +179,8 @@ def _caller_authorized(request: Request) -> bool:
             return True
     except Exception:  # noqa: BLE001
         pass
+    if _ephemeral_device(request):
+        return True
     auth = request.headers.get("authorization", "")
     if auth.startswith("Bearer "):
         try:
@@ -181,6 +212,9 @@ def _caller_device(request: Request) -> str:
         return ""
     auth = request.headers.get("authorization", "")
     if auth.startswith("Bearer "):
+        dev = _ephemeral_device(request)          # эфемерный токен тоже считает device
+        if dev:
+            return dev
         try:
             from ripster import flex_store
             return str(flex_store.authenticate(auth[7:].strip()) or "")
@@ -364,3 +398,47 @@ async def voice_speak(body: dict, request: Request):
         return Response(status_code=502, media_type="application/json",
                         content=b'{"ok":false,"error":"empty_audio"}')
     return Response(content=bytes(audio), media_type=_TTS_MIME.get(fmt, "audio/ogg"))
+
+
+@router.post("/api/voice/token")
+async def voice_token(body: dict, request: Request):
+    """Выдать клиенту ЭФЕМЕРНЫЙ токен голоса вместо рабочего ключа — навсегда.
+
+    Здесь нет и не может быть намёка на ключ: тело ответа собирается из того, что
+    вернул слой (`token`, срок, id ключа). Ключи и алгоритм минта живут в `_voice/`
+    на сервере владельца; в отгружаемой сборке слоя нет → честный отказ с причиной,
+    а не тихий фолбэк «держи ключ».
+    """
+    cfg = _s.get("config") or {}
+    if not _caller_authorized(request):
+        return {"ok": False, "forbidden": True, "speech": "Нет доступа к голосу."}
+    if not _voice_allowed(request, cfg):
+        return {"ok": False, "premium_required": True,
+                "speech": "Голосовой помощник доступен в премиуме."}
+
+    device = str(body.get("device_uuid") or "").strip() or _caller_device(request)
+    ttl = body.get("ttl")
+    base = _s.get("base_dir") or "."
+    try:
+        out = _vk.issue_token(device, base_dir=base,
+                              ttl=None if ttl is None else int(ttl))
+    except ValueError:
+        return {"ok": False, "error": "bad_ttl",
+                "speech": "Некорректное время жизни токена."}
+    except _vk.VoiceKeyvaultError as e:
+        # Слоя нет, но премиум активен → минтим на сервере владельца (у него ключ).
+        if e.reason == "no_layer" and _flex_active():
+            try:
+                from ripster import flex_client
+                payload = {"device_uuid": device}
+                if ttl is not None:
+                    payload["ttl"] = ttl
+                r = await flex_client.voice_relay("/api/voice/token", payload)
+                return r if isinstance(r, dict) else {"ok": False,
+                                                      "speech": "Сервер не выдал токен."}
+            except Exception as ex:  # noqa: BLE001
+                return {"ok": False, "error": type(ex).__name__,
+                        "speech": "Голосовой сервер недоступен."}
+        return {"ok": False, "unavailable": True, "reason": e.reason,
+                "speech": e.speech}
+    return {"ok": True, **out}
