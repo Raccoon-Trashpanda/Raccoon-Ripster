@@ -217,11 +217,22 @@
   }
 
   async function startRec() {
+    // Микрофон в браузере доступен ТОЛЬКО в защищённом контексте (https или
+    // 127.0.0.1/localhost). По http на LAN-IP (192.168.x.x:7799) объект
+    // navigator.mediaDevices попросту отсутствует → раньше это падало в общий
+    // «нет доступа к микрофону». Говорим честную причину (жалоба ПК 19.10.2026).
+    if (!window.isSecureContext || !navigator.mediaDevices ||
+        !navigator.mediaDevices.getUserMedia) {
+      say(tr('voice.insecure'));
+      return;
+    }
     var stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (e) {
-      say(tr('voice.no_mic'));
+      var nm = (e && e.name) || '';
+      say(tr(nm === 'NotAllowedError' || nm === 'SecurityError'
+             ? 'voice.mic_denied' : 'voice.no_mic'));
       return;
     }
     var AC = window.AudioContext || window.webkitAudioContext;
@@ -298,10 +309,15 @@
       try {
         var reps = (cmd && cmd.replies) || [];
         for (var i = 0; i < reps.length; i++) {
-          var pa = reps[i] && reps[i].data && reps[i].data.player_action;
+          var d = reps[i] && reps[i].data;
+          var pa = d && d.player_action;
           if (pa === 'next' && typeof previewNext === 'function') previewNext();
           else if (pa === 'prev' && typeof previewPrev === 'function') previewPrev();
           else if (pa === 'play' && typeof previewToggle === 'function') previewToggle();
+          // «включи X»: сервер нашёл релиз и отдал его — играем тем же путём,
+          // что кнопка ▶ в поиске (expand + старт превью).
+          else if (pa === 'play_release' && d && typeof playRelease === 'function')
+            playRelease(d.service, d.url, d.title, d.artist, d.cover);
         }
       } catch (e) {}
       if (speech) {
@@ -378,7 +394,12 @@
             if (now - _lastHit < 1500 || _rec || _busy) return;   // эхо/повтор игнор
             _lastHit = now;
             stopHear();
-            try { startRec(); } catch (e) { hear(); }             // если старт не дал — слушаем дальше
+            var p;
+            try { p = startRec(); } catch (e) { p = null; }
+            // старт не дал (отказ микрофона/незащищённый контекст) — слушаем «енот» дальше,
+            // иначе одна неудачная команда оглушает детектор до перезагрузки
+            if (p && p.then) { p.then(function () { if (!_rec && !_busy) hear(); }, function () { hear(); }); }
+            else hear();
             return;
           }
         }
