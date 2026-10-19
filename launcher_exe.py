@@ -1130,6 +1130,15 @@ def apply_webview_acceleration() -> str:
         # Явный отказ от ускорения — окно рисуется процессором.
         args = "--disable-gpu --disable-gpu-compositing"
 
+    # Микрофон для голосового помощника: WebView2 по умолчанию ОТКЛОНЯЕТ
+    # getUserMedia (host-приложение не ловит PermissionRequested), и в ПК-версии
+    # кнопка микрофона отвечала «микрофон не найден», хотя он есть. Флаг
+    # авто-одобряет доступ к медиапотоку — микрофон НАСТОЯЩИЙ (fake-ui = без
+    # промпта, НЕ fake-device). Добавляем ко всем наборам, кроме случая, когда
+    # флаг уже задан вручную.
+    if "use-fake-ui-for-media-stream" not in args:
+        args = (args + " --use-fake-ui-for-media-stream").strip()
+
     os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = args
     return args
 
