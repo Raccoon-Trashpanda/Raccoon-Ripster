@@ -299,6 +299,7 @@ function handleMessage(msg) {
       if (typeof _relRecheckSources === 'function') _relRecheckSources();
       if(typeof _maybeAskTelemetryName!=='undefined') setTimeout(_maybeAskTelemetryName, 2500);  // first-run consent ask (owner/tester builds only — public mirror doesn't ship telemetry_ui.js)
       setTimeout(autoValidateServices, 1500);   // probe all configured tokens on startup — no need to open each tab
+      if (window.RipVoiceWake) { try { RipVoiceWake.onInit(); } catch (e) {} }
       // Guarded: these live in cookies_ui.js. If that file ever fails to parse
       // (it did — see the search.js/_srchItems collision fixed 31.07.2026), an
       // unguarded call here throws INSIDE the WebSocket message handler and

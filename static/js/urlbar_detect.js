@@ -5,7 +5,7 @@
 // ======================================================================
 
 // ── Service detection in URL bar ─────────────────────────────────
-const SVC_COLORS = {apple:'#fc3c44',qobuz:'#1b68d3',deezer:'#a238ff',tidal:'#00d4b3',spotify:'#1db954',soundcloud:'#ff5500',beatport:'#a6ce39',yandex:'#ffcc00',jiosaavn:'#2bc5b4'};
+const SVC_COLORS = {apple:'#fc3c44',qobuz:'#1b68d3',deezer:'#a238ff',tidal:'#00d4b3',spotify:'#1db954',soundcloud:'#ff5500',beatport:'#a6ce39',yandex:'#ffcc00',jiosaavn:'#2bc5b4',youtube:'#ff0000'};
 const SVC_LABELS = {
   apple:      '🍎 Apple Music',
   qobuz:      '🎼 Qobuz',
@@ -16,6 +16,7 @@ const SVC_LABELS = {
   beatport:   '🟣 Beatport',
   jiosaavn:   '🇮🇳 JioSaavn',
   yandex:     '🟡 Yandex Music',
+  youtube:    '▶️ YouTube',
 };
 
 // Чистое определение сервиса по ссылке — БЕЗ трогания разметки. Отдельно от
@@ -36,6 +37,9 @@ function svcFromUrl(val) {
   if(val.includes('jiosaavn.com'))         return 'jiosaavn';
   if(val.includes('music.yandex.'))        return 'yandex';
   if(val.includes('bbc.co.uk'))            return 'bbc';
+  // Зеркало service_layer.detect_service: музыкальная витрина — тот же движок.
+  if(val.includes('music.youtube.'))       return 'youtube';
+  if(val.includes('youtube.com') || val.includes('youtu.be')) return 'youtube';
   return '';
 }
 
@@ -207,6 +211,7 @@ function showStab(id, btn) {
     setChk('s-notify-on-release', c['notify-on-release'] !== false);
     // NZ-Friday pass is opt-in (default OFF) — the user decides.
     setChk('s-watchlist-nz-early', c['watchlist-nz-early'] === true || c['watchlist-nz-early'] === 'true');
+    setChk('s-voice-wake', c['voice-wakeword-enot'] === true || c['voice-wakeword-enot'] === 'true');
     loadWlNzStatus();
     setChk('s-minimize-to-tray', c['minimize-to-tray']!==false);
     const _mz = document.getElementById('s-minimize-to');

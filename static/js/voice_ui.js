@@ -9,6 +9,15 @@
  * Голос МЁРТВ без премиума: сервер отвечает premium_required/unavailable — кнопка
  * честно это показывает и не притворяется рабочей. Все строки — через i18n t()
  * (ключи voice.* в i18n.js, ru+en); литералов в этом файле нет.
+ *
+ * Сверху над всем этим — ПОЛНОЭКРАННЫЙ ОВЕРЛЕЙ (vision 19.10.2026): затенение +
+ * живое облако voice_orb.js, реакции по состоянию пайплайна, тап = стоп/отмена,
+ * по окончании — плавное растворение. И wake-word «енот» (RipVoiceWake): ЧЕСТНО —
+ * непрерывный SpeechRecognition стабильно пашет в desktop Chrome/Edge; в iOS Safari
+ * он ограничен/нестабилен и может не сработать вовсе, поэтому запасной вход —
+ * тап по кнопке-микрофону — остаётся всегда. Непрерывное слушание включается
+ * ТОЛЬКО тумблером «Слушать слово „енот“» (настройки голоса, по умолчанию выкл:
+ * микрофон всегда слушающий без спроса — это неуважение к пользователю).
  */
 (function () {
   'use strict';
@@ -80,12 +89,101 @@
   }
 
   function say(msg, hold) {
+    // Пока оверлей открыт, текст живёт под облаком — отдельная плашка там не нужна.
+    var ov = _ov && _ov.el;
+    if (ov && ov.classList.contains('show')) {
+      var st = document.getElementById('rip-voice-status');
+      if (st) st.textContent = msg;
+      return;
+    }
     var pop = document.getElementById('rip-voice-pop');
     if (!pop) return;
     pop.textContent = msg;
     pop.classList.add('show');
     if (say._t) clearTimeout(say._t);
     if (hold !== true) say._t = setTimeout(function () { pop.classList.remove('show'); }, 4200);
+  }
+
+  // ── ОВЕРЛЕЙ ПОВЕРХ ВСЕГО ─────────────────────────────────────────────────────
+  // z-index 100050: выше login-модалки (100000) и всего штатного UI (≤10500).
+  // Слой НЕ трогает .app/.sidebar/.topbar/плеер — просто лежит над ними.
+  var _ov = null;
+
+  function ensureOverlay() {
+    if (_ov) return _ov;
+    var css = document.createElement('style');
+    css.textContent = [
+      '#rip-voice-overlay{position:fixed;inset:0;z-index:100050;',
+      'background:rgba(5,7,13,.66);backdrop-filter:blur(2px);',
+      'opacity:0;visibility:hidden;transition:opacity .3s ease,visibility .3s;}',
+      '#rip-voice-overlay.show{opacity:1;visibility:visible;}',
+      '#rip-voice-status{position:absolute;left:50%;top:72%;transform:translateX(-50%);',
+      'max-width:min(84vw,560px);text-align:center;font-size:clamp(15px,2.4vmin,22px);',
+      'line-height:1.4;color:#eef1f8;text-shadow:0 2px 14px rgba(0,0,0,.6);',
+      'pointer-events:none;white-space:pre-wrap;}',
+      '#rip-voice-stop-hint{position:absolute;left:50%;bottom:9%;transform:translateX(-50%);',
+      'font-size:13px;color:rgba(238,241,248,.55);pointer-events:none;}'
+    ].join('');
+    document.head.appendChild(css);
+
+    var el = document.createElement('div');
+    el.id = 'rip-voice-overlay';
+    var st = document.createElement('div');
+    st.id = 'rip-voice-status';
+    var hint = document.createElement('div');
+    hint.id = 'rip-voice-stop-hint';
+    hint.setAttribute('data-i18n', 'voice.tap_to_stop');
+    el.appendChild(st);
+    el.appendChild(hint);
+    el.addEventListener('click', function () {
+      // тап по затемнению во время записи = стоп; во время работы = отмена оверлея
+      if (_rec) { stopRec(); }
+      else if (_busy) { closeOverlay(); }
+    });
+    document.body.appendChild(el);
+    _ov = { el: el };
+    applyOverlayLang();
+    return _ov;
+  }
+
+  function applyOverlayLang() {
+    var h = document.getElementById('rip-voice-stop-hint');
+    if (h) h.textContent = tr('voice.tap_to_stop');
+  }
+
+  function openOverlay(state) {
+    ensureOverlay();
+    _ov.gen = (_ov.gen || 0) + 1;
+    if (_ov.closeT) { clearTimeout(_ov.closeT); _ov.closeT = null; }
+    if (_ov.endT) { clearTimeout(_ov.endT); _ov.endT = null; }
+    _ov.el.classList.add('show');
+    if (window.RipVoiceOrb) window.RipVoiceOrb.show(_ov.el);
+    setVoiceState(state || 'listening');
+  }
+
+  function closeOverlay() {
+    if (!_ov || !_ov.el.classList.contains('show')) return;
+    _ov.el.classList.remove('show');               // fade+scale растворение (CSS)
+    if (window.RipVoiceOrb) window.RipVoiceOrb.hide();
+    try { Wake.resume(); } catch (e) {}            // wake снова слушает, когда оверлей погас
+    if (_ov.closeT) clearTimeout(_ov.closeT);
+    var gen = _ov.gen || 0;
+    _ov.closeT = setTimeout(function () {         // страховка от залипшего статуса
+      if ((_ov.gen || 0) === gen) {
+        var st = document.getElementById('rip-voice-status');
+        if (st) st.textContent = '';
+      }
+    }, 600);
+  }
+
+  function setVoiceState(s) {
+    if (window.RipVoiceOrb) window.RipVoiceOrb.setState(s);
+    var st = document.getElementById('rip-voice-status');
+    if (st && _ov && _ov.el.classList.contains('show')) {
+      if (s === 'listening') st.textContent = tr('voice.listening');
+      else if (s === 'thinking') st.textContent = tr('voice.recognizing');
+      else if (s === 'speaking') st.textContent = tr('voice.speaking');
+    }
   }
 
   function setRec(on) {
@@ -132,13 +230,21 @@
     var proc = ctx.createScriptProcessor(4096, 1, 1);
     var chunks = [];
     proc.onaudioprocess = function (ev) {
-      chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
+      var d = ev.inputBuffer.getChannelData(0);
+      chunks.push(new Float32Array(d));
+      // RMS → облако пульсирует в такт речи; посамplно, но на 4096 это копейки
+      if (window.RipVoiceOrb) {
+        var s = 0;
+        for (var i = 0; i < d.length; i += 8) s += d[i] * d[i];
+        window.RipVoiceOrb.level(Math.min(1, Math.sqrt(s / (d.length / 8)) * 4));
+      }
     };
     src.connect(proc);
     proc.connect(ctx.destination);
     _rec = { stream: stream, ctx: ctx, src: src, proc: proc, chunks: chunks, rate: ctx.sampleRate };
     setRec(true);
-    say(tr('voice.listening'), true);
+    Wake.pause();                       // на время команды микрофон отдаём записи
+    openOverlay('listening');
     _rec.timer = setTimeout(function () { stopRec(); }, MAX_MS);
   }
 
@@ -147,21 +253,34 @@
     var r = _rec; _rec = null;
     if (r.timer) clearTimeout(r.timer);
     setRec(false);
+    Wake.resume();
+    if (window.RipVoiceOrb) window.RipVoiceOrb.level(0);
     try { r.proc.disconnect(); r.src.disconnect(); } catch (e) {}
     try { r.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
     try { await r.ctx.close(); } catch (e) {}
     var pcm = floatTo16kPCM(r.chunks, r.rate);
     if (pcm.length < TARGET_RATE / 2) {      // меньше ~0.5с — наверняка ничего
+      closeOverlay();
       say(tr('voice.nothing'));
       return;
     }
     await pipeline(b64(pcm));
   }
 
+  function closeOverlaySoon(ms) {
+    if (!_ov || !_ov.el.classList.contains('show')) return;
+    if (_ov.endT) clearTimeout(_ov.endT);
+    _ov.endT = setTimeout(function () {
+      if (!_rec && !_busy) closeOverlay();   // новую сессию не перекрывать
+    }, ms);
+  }
+
   // ── ASR → команда → TTS ──────────────────────────────────────────────────────
   async function pipeline(audioB64) {
     _busy = true;
+    var endHold = 1400;               // как долго облако держится после ответа
     try {
+      setVoiceState('thinking');
       say(tr('voice.recognizing'), true);
       var res = await api('POST', '/api/voice/listen', { audio_b64: audioB64, lang: lang() });
       if (!res || res.ok !== true || !res.text) {
@@ -186,8 +305,10 @@
         }
       } catch (e) {}
       if (speech) {
+        setVoiceState('speaking');
         say('💬 ' + speech, true);
         await speak(speech);
+        endHold = 1600;
         // авто-скрытие после озвучки — окно не должно висеть (жалоба 19.10.2026)
         if (say._t) clearTimeout(say._t);
         say._t = setTimeout(function () {
@@ -196,7 +317,7 @@
       } else { say('🗣 ' + res.text); }
     } catch (e) {
       say(tr('voice.error'));
-    } finally { _busy = false; }
+    } finally { _busy = false; closeOverlaySoon(endHold); }
   }
 
   async function speak(text) {
@@ -220,6 +341,96 @@
     if (_busy) return;
     if (_rec) { stopRec(); } else { startRec(); }
   }
+
+  // ── WAKE-WORD «енот» ─────────────────────────────────────────────────────────
+  // Непрерывный SpeechRecognition (continuous + interimResults): как только в
+  // транскрипте появляется «енот», открываем оверлей и начинаем запись команды
+  // обычным путём (startRec → тот же пайплайн).
+  //
+  // ЧЕСТНО О ПОКРЫТИИ (проверено документацией и поведением API):
+  //  * desktop Chrome/Edge — работает стабильно, это основной сценарий;
+  //  * iOS Safari — SpeechRecognition ограничен и нестабилен (рывает сессию,
+  //    требует повторного start, не держит continuous долго): wake-word там
+  //    может НЕ сработать. Запасной вход — тап по кнопке-микрофону — остался;
+  //  * Firefox desktop API не поддерживает вовсе — тумблер честно скажет
+  //    «недоступно в этом браузере».
+  // Сессию на время записи/озвучки глушим (Wake.pause) — два слушателя из
+  // одного микрофона конфликтуют. not-allowed (отказ в доступе к микрофону)
+  // прекращает авто-перезапуск: браузер блокирует повторные старты до действия
+  // пользователя, крутить RAF впустую бессмысленно.
+  var Wake = (function () {
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    var _enabled = false, _rec2 = null, _wanted = false, _blocked = false, _lastHit = 0;
+
+    function supported() { return !!SR; }
+
+    function make() {
+      var r = new SR();
+      r.lang = 'ru-RU';               // слово русское; в en-распознавании «енот» крошится
+      r.continuous = true;
+      r.interimResults = true;
+      r.maxAlternatives = 1;
+      r.onresult = function (ev) {
+        for (var i = ev.resultIndex; i < ev.results.length; i++) {
+          var tx = (ev.results[i][0] && ev.results[i][0].transcript) || '';
+          if (/ен[оо]т|ениот|ьнот|\by?enot\b/i.test(tx)) {
+            var now = Date.now();
+            if (now - _lastHit < 1500 || _rec || _busy) return;   // эхо/повтор игнор
+            _lastHit = now;
+            stopHear();
+            try { startRec(); } catch (e) { hear(); }             // если старт не дал — слушаем дальше
+            return;
+          }
+        }
+      };
+      r.onerror = function (ev) {
+        if (ev && (ev.error === 'not-allowed' || ev.error === 'service-not-allowed')) {
+          _blocked = true; stopHear();
+          say(tr('voice.no_mic'));
+        }
+      };
+      r.onend = function () {
+        _rec2 = null;
+        if (_wanted && !_blocked) { try { r.start(); } catch (e) {} }  // браузер сам рвёт длинные сессии
+      };
+      return r;
+    }
+
+    function hear() {
+      if (!_enabled || _wanted || _blocked || !SR) return;
+      if (document.hidden) return;                 // со скрытой страницей не мучаем микрофон
+      if (_rec || _busy) return;
+      if (_ov && _ov.el.classList.contains('show')) return;  // оверлей открыт — микрофон у записи
+      _wanted = true;
+      try { (_rec2 = make()).start(); }
+      catch (e) { _wanted = false; }
+    }
+
+    function stopHear() {
+      _wanted = false;
+      if (_rec2) { try { _rec2.stop(); } catch (e) {} }   // onend не перезапустит: _wanted уже false
+    }
+
+    return {
+      setEnabled: function (on) {
+        _enabled = !!on;
+        if (_enabled && !SR) { say(tr('voice.wake_unsupported')); return; }
+        if (_enabled) { _blocked = false; hear(); } else stopHear();
+      },
+      onInit: function () {
+        try {
+          var c = (window.S && S.config) || {};
+          if (c['voice-wakeword-enot'] === true || c['voice-wakeword-enot'] === 'true') Wake.setEnabled(true);
+        } catch (e) {}
+      },
+      pause: stopHear,
+      resume: hear,
+      supported: supported
+    };
+  })();
+
+  window.RipVoiceWake = Wake;
+  window.RipVoiceOverlay = { open: openOverlay, close: closeOverlay };  // тесты и будущие точки входа
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', ensureUI);
