@@ -19,8 +19,8 @@
 """
 from __future__ import annotations
 
-import asyncio
 import importlib.util
+import sys
 from pathlib import Path
 
 # Кэш загрузки: запоминаем и «слоя нет», чтобы не долбиться в диск на каждый вызов.
@@ -63,6 +63,12 @@ def _mint_layer(base_dir: str):
     try:
         vdir = Path(key) / "_voice"
         if vdir.is_dir():
+            # Соседние модули слоя импортируют друг друга по имени (пул, путь
+            # провайдера). Без каталога в sys.path импорт молча падает, и минт
+            # остаётся без ключей — слой тогда грузится, но работать не может.
+            d = str(vdir)
+            if d not in sys.path:
+                sys.path.insert(0, d)
             for path in sorted(vdir.glob("*.py")):
                 if path.name.startswith(("test_", "_")):
                     continue
