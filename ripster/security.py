@@ -66,6 +66,9 @@ CONFIG_WRITABLE_PREFIXES: tuple[str, ...] = (
     # переключатель в Настройках «сохранялись успешно» и молча не действовали —
     # ровно поэтому вечерний гул не глушился (15.10.2026).
     "governor-", "spotify-bg-scan",
+    # Голосовой ассистент: мастер-включение, глобальный стоп для всех, голос по
+    # умолчанию и список отключённых устройств.
+    "voice-",
     "media-user",
     "storefront",
     "qobuz-app-id", "qobuz-secrets",
@@ -104,6 +107,13 @@ CONFIG_WRITABLE_PREFIXES: tuple[str, ...] = (
     "sc-isrc-fallback", "sc-widevine-wrapper-url",   # found unsaveable in the 2026-07-22 settings audit
     "soundcloud-accounts",   # multi-account SoundCloud pool (load-balanced) — list of {token,label}
     "yandex-token", "yandex-quality", "yandex-save-path",
+    # YouTube: движок кладёт файлы в <save-path>/YouTube, отдельный ключ пути
+    # нужен, чтобы переопределение папки в очереди действовало и на него.
+    "youtube-save-path",
+    # Sber Zvuk: токен — секрет, поэтому только белый список решает, пройдёт ли
+    # он через POST /api/config. Пока ключ не задан, движок отказывает до старта
+    # ребёнка (runner._zvuk_preflight).
+    "zvuk-token", "zvuk-quality", "zvuk-save-path",
     "yandex-accounts",   # multi-account Yandex pool (load-balanced) — list of {token,label}
     "releases-services", "releases-days", "releases-types",
     # Кросс-сервисный радар (02.08.2026): источник ищет релизы артистов, за

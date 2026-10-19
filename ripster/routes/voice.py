@@ -174,6 +174,47 @@ def _owner_request(request: Request) -> bool:
         return False
 
 
+def _caller_device(request: Request) -> str:
+    """ID премиум-устройства звонящего (flex) или '' для владельца/локального.
+    Нужен для поюзерного отключения голоса."""
+    if _is_loopback(request):
+        return ""
+    auth = request.headers.get("authorization", "")
+    if auth.startswith("Bearer "):
+        try:
+            from ripster import flex_store
+            return str(flex_store.authenticate(auth[7:].strip()) or "")
+        except Exception:  # noqa: BLE001
+            return ""
+    return ""
+
+
+def _disabled_devices(cfg: dict) -> set:
+    """Устройства, которым владелец выключил голос (voice-disabled-devices).
+    Принимаем и список, и строку через запятую/пробел."""
+    raw = cfg.get("voice-disabled-devices") or []
+    if isinstance(raw, str):
+        raw = raw.replace(",", " ").split()
+    return {str(x).strip() for x in raw if str(x).strip()}
+
+
+def _voice_allowed(request: Request, cfg: dict) -> bool:
+    """Можно ли этому звонящему пользоваться голосом НА ЭТОМ сервере.
+
+    Владельца гейт не касается (его инструмент). Для остальных: мастер-стоп
+    `voice-globally-disabled` выключает голос всем разом; устройство из
+    `voice-disabled-devices` выключается точечно; иначе — обычный премиум-гейт.
+    """
+    if _owner_request(request):
+        return True
+    if str(cfg.get("voice-globally-disabled") or "").strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    dev = _caller_device(request)
+    if dev and dev in _disabled_devices(cfg):
+        return False
+    return _voice_enabled(cfg)
+
+
 def _intent_dict(it: "_vi.Intent") -> dict:
     return {"action": it.action, "query": it.query, "quality": it.quality,
             "service": it.service, "media_type": it.media_type}
@@ -217,7 +258,7 @@ async def voice_listen(body: dict, request: Request):
     cfg = _s.get("config") or {}
     if not _caller_authorized(request):
         return {"ok": False, "forbidden": True, "speech": "Нет доступа к голосу."}
-    if not (_voice_enabled(cfg) or _owner_request(request)):
+    if not _voice_allowed(request, cfg):
         # Инертно, не ошибка: фича есть везде, но без премиума молчит.
         return {"ok": False, "premium_required": True,
                 "speech": "Голосовой помощник доступен в премиуме."}
@@ -273,7 +314,7 @@ async def voice_speak(body: dict, request: Request):
     if not _caller_authorized(request):
         return Response(status_code=403, media_type="application/json",
                         content=b'{"ok":false,"forbidden":true}')
-    if not (_voice_enabled(cfg) or _owner_request(request)):
+    if not _voice_allowed(request, cfg):
         return Response(status_code=402, media_type="application/json",
                         content=b'{"ok":false,"premium_required":true}')
 
@@ -284,7 +325,9 @@ async def voice_speak(body: dict, request: Request):
 
     lang = str(body.get("lang") or "ru-RU")
     fmt = str(body.get("fmt") or "audio/opus")
-    voice = str(body.get("voice") or "").strip()
+    # Голос: выбор клиента, иначе дефолт владельца (voice-default), иначе — слой
+    # подставит свой. Имя голоса — дружелюбное (female/male/en…), маппинг в _voice/.
+    voice = str(body.get("voice") or "").strip() or str(cfg.get("voice-default") or "").strip()
 
     sk = _voice_layer()
     if sk is None:
