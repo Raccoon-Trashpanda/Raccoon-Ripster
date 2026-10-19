@@ -1,9 +1,8 @@
 """Эфемерные голосовые токены: клиент не видит рабочий ключ голосового провайдера.
 
-Принцип (владелец 19.10). Раньше клиент получал голос как услугу сервера и в
-некоторых схемах мог держать рабочий ключ у себя. Теперь ключ живёт ТОЛЬКО на
-сервере владельца, а клиент короткими порциями получает эфемерный токен с истёкшим
-сроком: extracting из клиента нечего — там нет ни ключа, ни способа его получить.
+Принцип (владелец 19.10): рабочий ключ живёт ТОЛЬКО на сервере владельца, клиент
+получает короткоживущий токен, привязанный к его device_uuid. Извлекать из клиента
+нечего — там нет ни ключа, ни способа его получить из выданного токена.
 
 Где что лежит — это и есть защита:
   * `_voice/` (вне git, не в зеркале `github_setup/`) — рабочие ключи, пул с
@@ -136,11 +135,3 @@ def verify_token(token: str, device_uuid: str = "", base_dir: str = ".") -> dict
     if mod is None or not callable(getattr(mod, "verify_token", None)):
         return {"ok": False, "reason": "no_layer"}
     return mod.verify_token(str(token or ""), str(device_uuid or ""))
-
-
-def revoke_token(token: str, base_dir: str = ".") -> bool:
-    """Отозвать токен (утечка клиента, подозрительная активность)."""
-    mod = _mint_layer(base_dir)
-    if mod is None or not callable(getattr(mod, "revoke", None)):
-        return False
-    return bool(mod.revoke(str(token or "")))
