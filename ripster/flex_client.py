@@ -262,8 +262,8 @@ async def report(report_id: str | None, ok: bool, code: str = "") -> None:
 async def voice_relay(path: str, json_body: dict, *, want_bytes: bool = False,
                       timeout: float = 45):
     """Релей голосового вызова на сервер владельца (премиум-ПК без локального
-    слоя `_voice/`). Секрет SpeechKit остаётся на сервере владельца — клиент
-    шлёт аудио/текст и получает результат, извлекать нечего.
+    голосового слоя). Секрет голосового движка остаётся на сервере владельца —
+    клиент шлёт аудио/текст и получает результат, извлекать нечего.
 
     want_bytes=False → dict (ASR: {ok,text}); True → (bytes, content_type) для
     TTS-звука. Авторизация — device-токен этого ПК (Bearer), как у getUrl."""
