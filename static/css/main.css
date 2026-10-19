@@ -419,6 +419,41 @@ body{height:100%;margin:0}
      контенте, а не висел посреди уехавшей вперёд вёрстки. */
   html{overflow-x:auto}
 }
+/* ── ТЕЛЕФОН с широким вьюпортом (19.10.2026) ──
+   Владелец жаловался с телефона: страница ехала вбок при вертикальном скролле,
+   плавающий микрофон уезжал за край. Диагноз: блок выше включается по ширине
+   вьюпорта, а телефон показывает ≥700px, когда браузер в «версии для ПК» или
+   когда CSS-вьюпорт широк (Miui/Chrome масштаб). На 390px всего этого нет —
+   поэтому headless-проверка на 390px дефект не ловит (замер: scrollWidth=390
+   при innerWidth=390). Ширина — не признак телефона, палец — признак.
+   html.touch ставит инлайн-скрипт в <head> (pointer:coarse ИЛИ maxTouchPoints).
+   Десктопный узко-оконный хак бара (min-width + overflow-x:auto выше) здесь
+   НЕ трогаем: он остаётся за мышью, и регресс на 900px это меряет. */
+html.touch{min-width:0;overflow-x:hidden}
+html.touch body{min-width:0}
+html.touch .app{width:100%;min-width:0;grid-template-columns:minmax(0,1fr);
+  grid-template-rows:48px minmax(0,1fr)}
+html.touch #preview-player{min-width:0}
+html.touch .sidebar{display:none;max-width:min(265px,86vw)}
+html.touch .main{grid-column:1;padding-bottom:56px}
+html.touch .topbar{height:48px;padding:0 10px;gap:7px;grid-column:1}
+html.touch .mobile-tabbar{display:flex!important;position:fixed;bottom:0;left:0;right:0;
+  height:56px;background:var(--topbar-bg);border-top:1px solid var(--border);
+  -webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);z-index:10100;
+  padding-bottom:env(safe-area-inset-bottom)}
+html.touch #mobile-menu-btn{display:flex!important}
+html.touch .tb-controls,html.touch #lang-switcher{display:none!important}
+html.touch .view{bottom:56px!important}
+html.touch .card-grid{--card-min:160px}
+/* Компактные строки очереди с 760px по ширине — телефон обязан получить то же
+   самое и на широком вьюпорте, иначе одна колонка на весь экран. */
+@media(pointer:coarse) and (not (any-pointer:fine)){
+  .queue-list{grid-template-columns:1fr!important;gap:7px}
+  .qi{flex-direction:row;align-items:center}
+  .qi-art{width:54px;height:54px;aspect-ratio:auto;flex:0 0 54px;align-self:stretch}
+  .qi-info{padding:7px 10px;gap:2px}
+  .qi-log-toggle{display:none}
+}
 .topbar{grid-column:1/-1;display:flex;align-items:center;padding:0 20px 0 20px;background:var(--topbar-bg);backdrop-filter:blur(20px);border-bottom:1px solid var(--border);gap:12px;position:relative;z-index:100;overflow:hidden;min-width:0}
 .topbar > *{flex-shrink:0}
 /* Square icon button (theme switch) — matches the pill//details heights. */
@@ -1231,7 +1266,7 @@ img[data-cover].loaded{
   .app{grid-template-columns:1fr;grid-template-rows:48px minmax(0,1fr)}
   .main{grid-column:1;padding-bottom:56px}
   /* Sidebar becomes a slide-over drawer */
-  .sidebar{display:none;position:fixed;top:0;bottom:0;left:0;width:265px;z-index:1000;box-shadow:10px 0 40px rgba(0,0,0,.65);border-right:1px solid var(--border2);overflow:hidden}
+  .sidebar{display:none;position:fixed;top:0;bottom:0;left:0;width:265px;max-width:min(265px,86vw);z-index:1000;box-shadow:10px 0 40px rgba(0,0,0,.65);border-right:1px solid var(--border2);overflow:hidden}
   /* Прокрутка ящика — по-прежнему за меню: у панели на телефоне второй этаж
      (док) скрыт, но менять владельца прокрутки ради этого не стоит. */
   .nav-scroll{padding-bottom:calc(env(safe-area-inset-bottom) + 8px)}
