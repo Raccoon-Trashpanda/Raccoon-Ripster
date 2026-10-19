@@ -67,6 +67,70 @@ def _cfg_get(key: str) -> str:
         return ""
 
 
+# Поле записи пула, которое делает её КРЕДЕНЦИАЛОМ. `label`, `priority`,
+# `user_id`, `country` — это метаданные слота, авторизоваться ими нельзя.
+_SECRET_FIELD = re.compile(r"(token|refresh|arl|secret|password|cookie|auth)",
+                           re.I)
+
+
+def _has_cred(value) -> bool:
+    """Есть ли в значении непустой ключ — скаляр, список учёток или поля."""
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (list, tuple)):
+        return any(_has_cred(v) for v in value)
+    if isinstance(value, dict):
+        return any(_has_cred(v) for k, v in value.items()
+                   if isinstance(k, str) and _SECRET_FIELD.search(k))
+    return value is not None
+
+
+def _live_cfg() -> dict:
+    """ТО, что видит приложение: config.yaml, поверх которого легли tokens/*.yaml.
+
+    ЗАЧЕМ. Сторож трижды ложно будил владельца строкой «Токены отсутствуют», и
+    каждый раз по новой причине. 12.09 читали 4-часовой `tidal-token`. 19.10 —
+    flat `qobuz-auth-token`, когда creds лежат в пуле; фикс кортежем не спас,
+    потому что `_cfg_get` — regex по ОДНОЙ строке `ключ: значение`, а пул
+    записан БЛОКОМ YAML: на строке `qobuz-accounts:` значения нет, оно в
+    `- auth_token: …` ниже. Замер 19.10 20:04: пул = 3 учётки, у первой
+    auth_token 86 симв, `qobuz-auth-token: ''` — и сводка снова вызвала Qobuz.
+    Третья слепая зона — override'ы: `config_service.load_config` (528)
+    применяет `tokens/*.yaml` поверх конфига, а сторож про них не знал.
+    """
+    try:
+        import yaml
+        cfg = yaml.safe_load(CONFIG.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return {}
+    if not isinstance(cfg, dict):
+        return {}
+    try:
+        overrides = sorted((ROOT / "tokens").glob("*.yaml"))
+    except Exception:
+        overrides = []
+    for tf in overrides:            # порядок = приоритет, как у _load_token_files
+        try:
+            over = yaml.safe_load(tf.read_text(encoding="utf-8-sig"))
+        except Exception:
+            continue                # нечитаемый файл (пустой DACL) и приложение не применяет
+        if isinstance(over, dict):
+            cfg.update(over)
+    return cfg
+
+
+def _cfg_present(key: str, cfg: dict) -> bool:
+    """Заряжен ли ключ: скаляр, блок учёток или override из tokens/.
+
+    `cfg` пустой (нет pyyaml / битый config.yaml) — падаем в скалярную
+    `_cfg_get`: блоки и tokens/ при этом снова не видны, то есть возможна
+    ложная красная строка, но не ложная зелёная.
+    """
+    if cfg:
+        return _has_cred(cfg.get(key))
+    return bool(_cfg_get(key))
+
+
 def _cookie() -> str:
     sec = _cfg_get("session-secret")
     ts = str(int(time.time()))
@@ -1324,6 +1388,21 @@ def check_public_wrapper():
              "— проверка больше не вслепую, но и вывода не даёт")
 
 
+# Таблица «чем сервис считается заряженным». Один список на check_tokens и
+# check_token_files: два расходящихся списка — это снова красная строка про
+# сервис, у которого creds на месте, только в другом поле.
+_SERVICE_CREDS = {
+    # Пул учёток — та же запись, что читает проба Qobuz в check_engine_probe.
+    ("qobuz-auth-token", "qobuz-accounts"): "Qobuz",
+    ("deezer-arl", "deezer-accounts"): "Deezer",
+    # refresh — долгоживущий, tidal-accounts — пул; access-токен НЕ считаем
+    ("tidal-refresh", "tidal-accounts", "tidal-token"): "Tidal",
+    ("spotify-sp-dc",): "Spotify",
+    ("soundcloud-oauth-token",): "SoundCloud",
+    ("yandex-token",): "Yandex",
+}
+
+
 def check_tokens():
     """Есть ли у сервиса ДОЛГОЖИВУЩИЙ ключ — а не лежит ли в конфиге кэш.
 
@@ -1337,18 +1416,13 @@ def check_tokens():
     То есть проверка ругалась на кэш и просила владельца руками починить то,
     что чинится само. Правило: сторож смотрит на то, ЧЕГО НЕЛЬЗЯ ПОЛУЧИТЬ
     ЗАНОВО. Сервис считается заряженным, если есть ХОТЬ ОДИН ключ из кортежа.
+
+    И СМОТРИТ ТАМ, ГДЕ КЛЮЧ ЛЕЖИТ: значение читает `_live_cfg()` — блок учёток
+    (`qobuz-accounts:` списком) и override из `tokens/*.yaml` тоже считаются.
     """
-    checks = {
-        ("qobuz-auth-token",): "Qobuz",
-        ("deezer-arl",): "Deezer",
-        # refresh — долгоживущий, tidal-accounts — пул; access-токен НЕ считаем
-        ("tidal-refresh", "tidal-accounts", "tidal-token"): "Tidal",
-        ("spotify-sp-dc",): "Spotify",
-        ("soundcloud-oauth-token",): "SoundCloud",
-        ("yandex-token",): "Yandex",
-    }
-    missing = [name for keys, name in checks.items()
-               if not any(_cfg_get(k) for k in keys)]
+    cfg = _live_cfg()
+    missing = [name for keys, name in _SERVICE_CREDS.items()
+               if not any(_cfg_present(k, cfg) for k in keys)]
     if missing:
         warn(f"Токены отсутствуют: {', '.join(missing)} — вставь через бот /set")
     else:
@@ -1372,8 +1446,8 @@ def check_token_files():
     приложение их НЕ применяет», и это прочли как «SoundCloud не работает», хотя
     рабочий токен лежал в config.yaml, был жив (Go+) и качал с расшифровкой DRM.
     Тревога была формально верной и по смыслу ложной. Поэтому теперь мы СНАЧАЛА
-    смотрим, настроен ли сервис в config.yaml, и различаем два разных случая:
-    лишний файл при рабочем сервисе — это уборка, а не авария.
+    смотрим, заряжен ли сервис НАСТРОЙКАМИ ВНЕ ЭТОГО ФАЙЛА, и различаем два
+    разных случая: лишний файл при рабочем сервисе — это уборка, а не авария.
     """
     import datetime as _dt
     import re as _re2
@@ -1381,17 +1455,18 @@ def check_token_files():
     if not tdir.is_dir():
         ok("Папки tokens/ нет — всё из config.yaml")
         return
-    # Без pyyaml (у этой проверялки его сознательно нет): смотрим ВЕРХНЕУРОВНЕВЫЕ
-    # строки. У отображения каждая начинается с `ключ:`; строки с отступом и
-    # элементы списка — продолжения значения и в счёт не идут.
+    # Форму САМОГО файла оцениваем regex'ом, без pyyaml: смотрим
+    # ВЕРХНЕУРОВНЕВЫЕ строки. У отображения каждая начинается с `ключ:`;
+    # строки с отступом и элементы списка — продолжения значения и в счёт
+    # не идут.
     _KEY = _re2.compile(r"^[\w.\-]+\s*:")
-    # Какой ключ config.yaml делает сервис рабочим БЕЗ файла в tokens/.
-    _CFG_KEY = {
-        "soundcloud": "soundcloud-oauth-token", "qobuz": "qobuz-auth-token",
-        "tidal": "tidal-token", "deezer": "deezer-arl",
-        "apple": "media-user-token", "yandex": "yandex-token",
-        "tl1001": "tl1001-email",
-    }
+    # Какой ключ делает сервис рабочим БЕЗ файла в tokens/ — он же, что и у
+    # check_tokens (включая пулы `*-accounts`, которые скалярной читалкой не
+    # видны). Файл-в-tokens это один из источников, поэтому смотрим merged-view.
+    _CFG_KEY = {name.lower(): keys for keys, name in _SERVICE_CREDS.items()}
+    _CFG_KEY.update({"apple": ("media-user-token",),
+                     "tl1001": ("tl1001-email",)})
+    cfg = _live_cfg()
     bad, cosmetic = [], []
     for tf in sorted(tdir.glob("*.yaml")):
         try:
@@ -1409,9 +1484,9 @@ def check_token_files():
                 age = f", с {d.strftime('%d.%m.%Y')}"
             except Exception:
                 pass
-            # Сервис уже настроен в config.yaml? Тогда файл — мусор, а не поломка.
+            # Сервис уже настроен вне этого файла? Тогда файл — мусор, а не поломка.
             cfg_key = _CFG_KEY.get(tf.stem)
-            if cfg_key and str(_cfg_get(cfg_key) or "").strip():
+            if cfg_key and any(_cfg_present(k, cfg) for k in cfg_key):
                 cosmetic.append(f"{tf.name}{age}")
             else:
                 bad.append(f"{tf.name} (не key: value{age})")
@@ -1421,7 +1496,7 @@ def check_token_files():
     elif cosmetic:
         # Не warn: ничего не сломано, чинить нечего, а красная строка про рабочий
         # сервис приучает не читать отчёт.
-        ok(f"Лишние файлы в tokens/ (сервис работает из config.yaml, файл не "
+        ok(f"Лишние файлы в tokens/ (сервис заряжен и без них, файл не "
            f"читается и не нужен): {'; '.join(cosmetic)}")
     else:
         ok(f"Файлы токенов читаются ({len(list(tdir.glob('*.yaml')))} шт.)")
