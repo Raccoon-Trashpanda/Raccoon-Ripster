@@ -20,13 +20,15 @@ from ripster import http_client as _HTTP
 from ripster.py_runtime import app_python
 
 _QUALITIES = [
+    {"id": "flac24",  "label": "FLAC Hi-Res", "sub": "24-bit, до 192 кГц (где есть у трека)", "badge": "HI-RES", "color": "#d4a017", "bitrate": "24-bit", "ext": "flac", "req": "premium"},
     {"id": "flac",    "label": "FLAC",    "sub": "Lossless CD quality", "badge": "LOSSLESS", "color": "#3ecfaa", "bitrate": "1411 kbps", "ext": "flac", "req": "premium"},
     {"id": "mp3_320", "label": "MP3 320", "sub": "High quality lossy",  "badge": "LOSSY",    "color": "#EF9F27", "bitrate": "320 kbps",  "ext": "mp3",  "req": "premium"},
     {"id": "mp3_128", "label": "MP3 128", "sub": "Standard quality",    "badge": "LOSSY",    "color": "#EF9F27", "bitrate": "128 kbps",  "ext": "mp3",  "req": "free"},
 ]
 
-# deemix --bitrate integers: 1=128 kbps, 3=320 kbps, 9=FLAC
-_BITRATE = {"flac": "9", "mp3_320": "3", "mp3_128": "1"}
+# deemix --bitrate integers: 1=128 kbps, 3=320 kbps, 9=FLAC; "flac24" via deemix_hires_run.py
+_BITRATE = {"flac24": "flac24", "flac": "9", "mp3_320": "3", "mp3_128": "1"}
+_HIRES_RUNNER = Path(__file__).with_name("deemix_hires_run.py")
 
 _RE_DONE       = re.compile(r"\bDone\b|\bFinished\b|\bsaved\b|\bCompleted\b", re.I)
 _RE_ERR        = re.compile(r"\berror\b|\bfailed\b|cannot|invalid", re.I)
@@ -192,6 +194,46 @@ def _ensure_media_patch() -> None:
             print("[deezer] patched deezer-py map_track (empty-MEDIA guard, issue #23)", flush=True)
     except Exception as e:
         print(f"[deezer] media-guard patch skipped: {e}", flush=True)
+
+
+# deemix's generateTrackName (deemix/utils/pathtemplates.py) заменяет плейсхолдеры
+# БЕЗУСЛОВНО: `filename.replace("%upc%", track.album.barcode)` и то же для %isrc%
+# и %upc% в шаблоне папки. У трека без UPC/ISRC поле = None → `str.replace(x, None)`
+# бросает TypeError уже ПОСЛЕ скачивания файла, но ДО маркера «Completed download
+# of» → Ripster считал tracks_ok=0 и врал «ни один трек не скачался». Чиним ПРИЧИНУ:
+# None → "". Патч vendor-файла на диске, идемпотентно, перед каждым прогоном.
+_UPC_BAD  = 'filename = filename.replace("%upc%", track.album.barcode)'
+_UPC_GOOD = 'filename = filename.replace("%upc%", str(track.album.barcode or ""))'
+_ISRC_BAD  = 'filename = filename.replace("%isrc%", track.ISRC)'
+_ISRC_GOOD = 'filename = filename.replace("%isrc%", str(track.ISRC or ""))'
+_FOLDER_UPC_BAD  = 'foldername = foldername.replace("%upc%", album.barcode)'
+_FOLDER_UPC_GOOD = 'foldername = foldername.replace("%upc%", str(album.barcode or ""))'
+
+
+def _patch_deemix_pathtemplates_src(src: str) -> str:
+    """Guard deemix's None %upc%/%isrc% replaces. Idempotent."""
+    if _UPC_BAD in src and _UPC_GOOD not in src:
+        src = src.replace(_UPC_BAD, _UPC_GOOD)
+    if _ISRC_BAD in src and _ISRC_GOOD not in src:
+        src = src.replace(_ISRC_BAD, _ISRC_GOOD)
+    if _FOLDER_UPC_BAD in src and _FOLDER_UPC_GOOD not in src:
+        src = src.replace(_FOLDER_UPC_BAD, _FOLDER_UPC_GOOD)
+    return src
+
+
+def _ensure_deemix_barcode_patch() -> None:
+    """Патч deemix на диске: None barcode/ISRC в шаблоне имени/папки → "" (не крашить).
+    Self-healing: применяется перед каждым прогоном (survives pip upgrade)."""
+    try:
+        import deemix.utils.pathtemplates as _pt
+        p = Path(_pt.__file__)
+        src = p.read_text(encoding="utf-8")
+        patched = _patch_deemix_pathtemplates_src(src)
+        if patched != src:
+            p.write_text(patched, encoding="utf-8")
+            print("[deezer] patched deemix pathtemplates (None %upc%/%isrc% guard)", flush=True)
+    except Exception as e:
+        print(f"[deezer] deemix barcode-guard patch skipped: {e}", flush=True)
 
 
 def _arl_plan(arl: str = "") -> tuple[str, bool, bool]:
@@ -364,6 +406,8 @@ class DeezerEngine(EngineBase):
         # returns that broken shim — it's None only in a bare shell, which is why
         # standalone tests passed. deemix ships __main__, so `-m deemix` is correct.
         deemix_cmd = [app_python(), "-m", "deemix"]
+        if quality == "flac24":
+            deemix_cmd = [app_python(), str(_HIRES_RUNNER)]
 
         # Ensure output folder exists so deemix doesn't bail on a missing path
         try:
@@ -380,6 +424,7 @@ class DeezerEngine(EngineBase):
         )
         # Heal the deemix subprocess against the empty-MEDIA IndexError (issue #23).
         _ensure_media_patch()
+        _ensure_deemix_barcode_patch()
 
         # Write ARL to the location deemix reads from. deemix CLI has NO --arl flag.
         if arl:
