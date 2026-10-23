@@ -2643,6 +2643,26 @@ async def _bbc_preflight(task: dict, page_url: str) -> "str | None":
     return hls
 
 
+async def _zvuk_preflight(task: dict) -> bool:
+    """Sber Zvuk без токена не начинает прогон.
+
+    Движок собран и зарегистрирован, но эндпоинты Zvuk размечены
+    TODO(verify-with-token) и живьём не проверены. Поэтому проверка здесь
+    одна-единственная и локальная: читается конфиг, дочерний процесс не
+    запускается, сеть не дёргается. Без токена задача сразу ERROR с внятной
+    причиной вместо молчаливого «0 файлов»."""
+    from ripster.engines import zvuk as _zv
+    if _zv.has_token(_config):
+        return True
+    why = _zv.NO_TOKEN_MSG
+    tid = task.get("id", "")
+    await _log_key("console.zvuk_no_token", "error", tid)
+    task["log"].append(why)
+    task["error"] = why
+    _try_advance_task(task, TaskStatus.ERROR)
+    return False
+
+
 # Quality folders produced ONLY by Apple's Go downloaders (zhaarey/gamdl). These are
 # unambiguous — no other service emits them — so a bare-root copy can be re-homed
 # under apple/ without guessing the source service. (AAC 256 is intentionally NOT
@@ -2988,6 +3008,11 @@ async def _run_engine_task(task: dict, engine_name: str, url: str, quality: str)
             _add_to_history(task)
             return
         url = resolved   # HLS stream URL — build_cmd never sees the page URL
+
+    if engine_name == "zvuk":
+        if not await _zvuk_preflight(task):
+            _add_to_history(task)
+            return
 
     if engine_name in ("tidal", "orpheus_beatport"):
         _dup = await asyncio.to_thread(_find_completed_duplicate, url, quality, engine_name)
@@ -4745,6 +4770,8 @@ _ENGINE_SERVICES: dict[str, frozenset] = {
     "yandex":           frozenset({"yandex"}),
     "bbc":              frozenset({"bbc"}),
     "bbc_live":         frozenset({"bbc"}),
+    "youtube":          frozenset({"youtube"}),
+    "zvuk":             frozenset({"zvuk"}),
 }
 
 
@@ -5996,10 +6023,43 @@ async def process_queue() -> None:
                         zh_cap = max(1, min(_pool_size(_config), _mp))
                     except Exception:
                         zh_cap = 1
+            # Pool-параллелизм по ВСЕМ сервисам с ИЗОЛИРОВАННЫМИ по слотам пулами: у
+            # каждого слота свой конфиг/сессия (tidal_pool/deezer_pool/qobuz_pool/
+            # soundcloud_pool/yandex_pool), поэтому сервис может качать НЕСКОЛЬКИМИ
+            # задачами разом — по одной на аккаунт. Раньше лейн сериализовался как у всех
+            # keyed-сервисов; теперь даём ему до len(pool) одновременных слотов (как у
+            # Apple-пула zh_cap). Spotify СЮДА НЕ входит: его durable-blob лежит по
+            # ФИКСИРОВАННОМУ пути (пул = только фейловер), две параллельные задачи затёрли
+            # бы blob друг другу — ему нужна отдельная изоляция пути, не этот лейн. Общий
+            # потолок всё равно держит governor ниже по циклу, так что ПК не перегрузится.
+            # Необязательный config `pool-max-parallel` ограничивает лейн сверху.
+            import importlib as _importlib
+            _POOL_MODS = {
+                "tidal": "ripster.tidal_pool", "deezer": "ripster.deezer_pool",
+                "qobuz": "ripster.qobuz_pool", "soundcloud": "ripster.soundcloud_pool",
+                "yandex": "ripster.yandex_pool",
+            }
+            _pp_lim = _config.get("pool-max-parallel")
+            pool_caps: dict[str, int] = {}
+            for _t in _queue:
+                _k = _lock_key(_t)
+                if _k is None or _k in pool_caps:
+                    continue
+                _mod = _POOL_MODS.get((_t.get("engine") or "").lower())
+                if not _mod:
+                    continue
+                try:
+                    _p = _importlib.import_module(_mod).get_pool(_config)
+                    if _p is not None:
+                        _n = len(_p)
+                        pool_caps[_k] = max(1, min(_n, int(_pp_lim))) if _pp_lim else max(1, _n)
+                except Exception:
+                    pass
             by_id = {t["id"]: t for t in _queue}
             busy_keys = set()
             open_active = 0
             zh_active  = 0
+            key_active: dict[str, int] = {}
             for atid in active:
                 if atid in by_id:
                     k = _lock_key(by_id[atid])
@@ -6007,6 +6067,8 @@ async def process_queue() -> None:
                         open_active += 1
                     elif k == "apple-local":
                         zh_active += 1
+                    elif k in pool_caps:
+                        key_active[k] = key_active.get(k, 0) + 1
                     else:
                         busy_keys.add(k)
             # Отменённую человеком задачу не запускаем никогда: ретрай-ветки run_task
@@ -6057,6 +6119,10 @@ async def process_queue() -> None:
                     if zh_active >= zh_cap:
                         continue          # Apple-local pool full (all wrappers busy)
                     zh_active += 1
+                elif k in pool_caps:
+                    if key_active.get(k, 0) >= pool_caps[k]:
+                        continue          # пул сервиса занят (все аккаунты качают)
+                    key_active[k] = key_active.get(k, 0) + 1
                 elif k in busy_keys:
                     continue              # this service's lane already busy
                 else:
