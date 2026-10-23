@@ -6054,7 +6054,10 @@ async def process_queue() -> None:
                 try:
                     _p = _importlib.import_module(_mod).get_pool(_config)
                     if _p is not None:
-                        _n = len(_p)
+                        # размер пула — через .accounts (есть у всех пулов); len(_p)
+                        # работает ТОЛЬКО у TidalPool, у Deezer/Qobuz/SC/Yandex __len__
+                        # нет и len() падал бы TypeError (баг 23.10 — лейн не включался)
+                        _n = len(getattr(_p, "accounts", None) or [])
                         pool_caps[_k] = max(1, min(_n, int(_pp_lim))) if _pp_lim else max(1, _n)
                 except Exception:
                     pass
