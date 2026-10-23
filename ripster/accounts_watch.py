@@ -129,6 +129,15 @@ async def _expiring(config: dict) -> list[str]:
                 continue
             label = a.get("label") or "?"
             if left < 0:
+                # Дата в прошлом ≠ «истекла». У автопродлеваемых подписок
+                # `end_date` показывает конец ПРОШЛОГО оплаченного периода, а
+                # качать учётка может прямо сейчас. Жмём на ЖИВУЮ возможность
+                # (eligible/lossless/hires), а не на арифметику по дате — иначе
+                # шлём владельцу ложное «истекла, исключена» по рабочей
+                # продлённой учётке (владелец 23.10.2026). Настоящую потерю
+                # доступа поймает eligible=False, и тогда предупреждение честно.
+                if a.get("eligible") or a.get("lossless") or a.get("hires"):
+                    continue
                 out.append(f"🔴 Qobuz «{label}»: подписка истекла "
                            f"{str(a.get('expires'))[:10]} — учётка из перебора исключена")
             elif left <= _EXPIRY_WARN_DAYS:

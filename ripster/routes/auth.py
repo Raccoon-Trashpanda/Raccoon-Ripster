@@ -390,7 +390,11 @@ def _qobuz_user_block(user: dict, fallback_id: str = "") -> dict:
         "sub_start":    sub_start,
         "sub_end":      sub_end,            # "YYYY-MM-DD" or ""
         "sub_days_left": days_left,         # int or None (None = unknown / free)
-        "sub_expired":  expired,
+        # Истёкшей зовём подписку, только если дата прошла И стриминг-параметры
+        # пусты (eligible=False). Продлённую (eligible=True) с прошедшей датой
+        # истёкшей НЕ метим — иначе настройки красят рабочую учётку в «подписка
+        # истекла». Живой lossless сильнее даты (владелец 23.10.2026).
+        "sub_expired":  bool(expired and not eligible),
     }
 
 
@@ -420,6 +424,40 @@ def _qobuz_eligibility_error(user_block: dict) -> dict | None:
 
 
 async def _probe_qobuz(overlay: dict | None = None) -> dict:
+    """Проба Qobuz с учётом пула. 10.10.2026: проверялась только основная учётка, и
+    бесплатная основная красила весь сервис «не работает», пока три платные в пуле
+    спокойно качали (пул сам ставит годные первыми, см. qobuz_pool.health_rank).
+
+    29.10.2026: тот же обход пула нужен и при ПУСТОМ primary (pr.qb_need_creds), а
+    не только при бесплатной-but-present основной (pr.qb_free). Иначе живые учётки в
+    `qobuz-accounts` не давали сервису «зелёного», пока primary не заполнят руками."""
+    res = await _probe_qobuz_primary(overlay)
+    if overlay is not None or res.get("ok"):
+        return res
+    if res.get("error_key") not in ("pr.qb_free", "pr.qb_need_creds"):
+        return res
+    try:
+        from ripster import qobuz_accounts as _qa
+        rows = await _qa.survey(dict(_cfg))
+        good = [r for r in rows if r.get("alive") and r.get("eligible")]
+    except Exception:
+        return res
+    if not good:
+        return res
+    n = len(good)
+    if res.get("error_key") == "pr.qb_need_creds":
+        # primary вообще не заполнен — качает целиком пул
+        return {"ok": True, "user": res.get("user") or {},
+                "note_key": "pr.qb_pool_only", "note_args": {"n": n},
+                "note": (f"основная учётка не заполнена, но качают {n} из пула "
+                         "(учётки пула идут первыми автоматически)")}
+    return {"ok": True, "user": res.get("user") or {},
+            "note_key": "pr.qb_pool_ok", "note_args": {"n": n},
+            "note": (f"основная учётка без подписки, но качают {n} из пула "
+                     "(платные учётки идут первыми автоматически)")}
+
+
+async def _probe_qobuz_primary(overlay: dict | None = None) -> dict:
     """Validate Qobuz credentials. Supports both modes:
       A. user-id + user-auth-token  (cookie token)
       B. email + password           (logs in, then auto-saves the captured

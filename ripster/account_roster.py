@@ -74,17 +74,24 @@ def classify(info: dict, *, is_active: bool, premium: bool) -> str:
     даже если она не премиум: наоборот, владелец обязан это видеть. Поэтому
     активная всегда `active` (а «активна без премиума» показывается отдельной
     пометкой через [is_degraded]). Не активная: живая премиум → `bench`;
-    мёртвая / истёкшая / не премиум → `retired` (серым, вне автоотбора).
+    мёртвая / не премиум → `retired` (серым, вне автоотбора). Истёкшую ПО ДАТЕ,
+    но премиум по живой пробе — НЕ `retired`: см. ниже.
     """
     if is_active:
         return ACTIVE
     alive = info.get("alive")
     if alive is False:
         return RETIRED
-    if is_expired(_expiry_raw(info)):
-        return RETIRED
     if not premium:
         return RETIRED
+    # Жива и премиум по ЖИВОЙ пробе (lossless / hi-res / Go+ / Plus прямо сейчас)
+    # → подписка активна ПО ФАКТУ. Дату окончания приговором НЕ считаем: у
+    # автопродлеваемых подписок `end_date` в ответе нередко показывает конец
+    # ПРОШЛОГО оплаченного периода, хотя качать учётка может сейчас. Живой сигнал
+    # «отдаёт lossless» сильнее арифметики по дате — иначе рабочую продлённую
+    # учётку нечестно загоняло в ряд истёкших (владелец 23.10.2026). Если
+    # подписка и правда кончилась — живая проба вернёт params пустыми, premium
+    # станет False, и ветка выше честно отдаст RETIRED.
     return BENCH
 
 
@@ -95,7 +102,10 @@ def is_degraded(info: dict, *, premium: bool) -> bool:
     что видел пользователь в логе загрузок."""
     if info.get("session_drift"):
         return True
-    return info.get("alive") is not False and (not premium or is_expired(_expiry_raw(info)))
+    # Истёкшую ПО ДАТЕ, но премиум по живой пробе (автопродление), degraded НЕ
+    # считаем: живой lossless сильнее даты (владелец 23.10.2026). Деградация
+    # активной — это НЕ премиум по живой пробе либо снос сессии движка (выше).
+    return info.get("alive") is not False and not premium
 
 
 # «вне автоотбора», а НЕ «снята»: RETIRED — это РОЛЬ (не премиум / истекла /
@@ -144,7 +154,9 @@ def line(service: str, label: str, info: dict, status: str, *, premium: bool = T
         # Зелёную галочку поверх этой строки ставить нельзя: она и была ложью.
         badge = f"⚠️ {drift}"
     elif status == ACTIVE and is_degraded(info, premium=premium):
-        badge += " ⚠️ без премиума" if not premium else " ⚠️ истёк"
+        # Сюда попадаем только когда НЕ премиум (дрейф сессии обработан выше):
+        # прошедшая дата → «истёк», иначе (free / премиума не было) → «без премиума».
+        badge += " ⚠️ истёк" if is_expired(_expiry_raw(info)) else " ⚠️ без премиума"
     who = f" · {label}" if label else ""
     return f"{country_flag(cc)} {service}{who} · {cc or '??'} · {plan} · {exp_s} · {badge}"
 
@@ -167,6 +179,10 @@ def as_dict(service: str, label: str, info: dict, status: str, *,
     """Машиночитаемая карточка учётки — для JSON API (ПК/мобилка рисуют сами)."""
     cc = (info.get("country") or "").strip().upper()
     exp_raw = _expiry_raw(info)
+    # «Истёкшей» зовём учётку, только если дата прошла И премиум по живой пробе
+    # не подтверждён. Премиум-учётку с прошедшей датой (автопродление) истёкшей
+    # НЕ метим — иначе панель рисует рабочую подписку в ряду истёкших (23.10.2026).
+    really_expired = is_expired(exp_raw) and not bool(premium)
     return {
         "service": service,
         "label": label,
@@ -174,7 +190,7 @@ def as_dict(service: str, label: str, info: dict, status: str, *,
         "flag": country_flag(cc),
         "plan": (info.get("plan") or info.get("type") or "").strip(),
         "expiry": expiry_date(exp_raw),
-        "expired": is_expired(exp_raw),
+        "expired": really_expired,
         "status": status,
         "alive": info.get("alive"),
         "premium": bool(premium),
@@ -356,7 +372,10 @@ def roster_cards(cfg: dict) -> dict:
     # ── Qobuz ────────────────────────────────────────────────────────────────
     try:
         from . import qobuz_accounts as qa
-        active = (cfg.get("qobuz-auth-token") or "").strip()
+        from . import qobuz_pool as _qp
+        # При пустом primary «активной» была бы не подсвечена ни одна карточка;
+        # берём ту, которую пул поставил бы первой (тот же приём, что у SoundCloud).
+        active = ((cfg.get("qobuz-auth-token") or "").strip() or _qp.active_secret(cfg))
         cards = []
         for i, acct in enumerate(qa.configured_accounts(cfg) or []):
             sec = qa.account_secret(acct)
