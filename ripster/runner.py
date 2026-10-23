@@ -6045,7 +6045,10 @@ async def process_queue() -> None:
                 _k = _lock_key(_t)
                 if _k is None or _k in pool_caps:
                     continue
-                _mod = _POOL_MODS.get((_t.get("engine") or "").lower())
+                # По _k (это и есть имя сервиса из _lock_key = service|engine): у
+                # задачи в очереди поле engine ещё пустое (движок доопределяется в
+                # run_task), поэтому искать пул по engine нельзя — ключ лейна берём из _k.
+                _mod = _POOL_MODS.get(_k)
                 if not _mod:
                     continue
                 try:
