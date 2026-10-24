@@ -1280,6 +1280,8 @@ def _add_to_history(task: dict) -> None:
                 "service": entry.get("service", ""),
                 "status":  entry["status"],
                 "quality": entry.get("quality", ""),
+                # по нему кнопка «⬇» в истории гостя отдаёт файл (/api/download-file)
+                "task_id": task.get("id", ""),
             })
             # Idempotent per task object: a task that re-finalizes (retry-in-place,
             # re-delivery) must NOT charge the guest's quota twice. A genuinely new
@@ -3061,6 +3063,20 @@ async def _run_engine_task(task: dict, engine_name: str, url: str, quality: str)
         # just shadow the global save-path AND the per-service path key.
         from ripster.service_config import _SVC_PATH_KEYS as _SVC_KEYS
         _cfg_view = dict(_config)
+        # Гостевой роутинг токенов: если задачу создал гость со СВОИМИ учётками,
+        # качаем на НИХ, а не на владельце. Единая точка — здесь, где движок
+        # получает конфиг. owner-режим / без своих токенов → overlay = те же
+        # значения, поведение прежнее. (Обход владельческих ПУЛОВ в guest-режиме —
+        # отдельный следующий шаг; здесь покрыт основной одно-аккаунтный путь.)
+        _sid = task.get("session_id", "")
+        if _sid:
+            try:
+                from ripster.guest_manager import get_manager as _get_gm
+                for _k, _v in (_get_gm().get_effective_tokens(_sid, _config) or {}).items():
+                    if isinstance(_v, str) and _v.strip():
+                        _cfg_view[_k] = _v
+            except Exception:
+                pass
         _base = task.get("_base_save_path")
         if _base:
             _cfg_view["save-path"] = _base
