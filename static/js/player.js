@@ -2439,6 +2439,8 @@ async function _playPreviewAt(idx) {
       } else { _ytFallback(); }
     } else if (typeof _playerSetChapters === 'function') {
       _playerSetChapters([]);
+      // Local one-file mix with a sidecar .cue → show its tracks as chapters.
+      if (typeof _libMaybeCueChapters === 'function') _libMaybeCueChapters(item);
     }
   } catch (_) {}
   // Свой тракт — ПЕРВЫМ, до Web Audio: если человек его включил и трек ему по
@@ -3349,10 +3351,16 @@ function _renderFloatPlayer(win, item, audio) {
       .row3{display:flex;align-items:center;gap:7px;padding-bottom:8px}
       .time{font-size:10px;color:rgba(255,255,255,.5);font-family:'SF Mono',monospace;
         flex-shrink:0;min-width:32px;text-align:center}
-      .seek{flex:1;height:18px;cursor:pointer;display:flex;align-items:center;position:relative}
+      .seek{flex:1;height:26px;cursor:pointer;display:flex;align-items:center;position:relative;touch-action:none}
       .seek::before{content:"";position:absolute;left:0;right:0;height:4px;background:rgba(255,255,255,.15);border-radius:2px}
       .fill{position:absolute;left:0;height:4px;background:linear-gradient(90deg,#c084a0,#e58cad);
         border-radius:2px;width:0%;pointer-events:none}
+      /* Шкала-волна из ПК-версии (player_wave.js). Показывается, если ядро волны
+         загрузилось (класс .rw-on); иначе остаётся старая тонкая полоса-фолбэк. */
+      #fw-wave{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none}
+      .seek.rw-on::before{display:none}
+      .seek.rw-on .fill{display:none}
+      .seek.rw-on #fw-wave{display:block}
     </style>
   `;
   doc.body.innerHTML = `
@@ -3377,7 +3385,7 @@ function _renderFloatPlayer(win, item, audio) {
       </div>
       <div class="row3">
         <span class="time" id="fw-cur">0:00</span>
-        <div class="seek" id="fw-seek"><div class="fill" id="fw-fill"></div></div>
+        <div class="seek" id="fw-seek"><canvas id="fw-wave"></canvas><div class="fill" id="fw-fill"></div></div>
         <span class="time" id="fw-dur">0:00</span>
       </div>
     </div>
@@ -3396,11 +3404,29 @@ function _renderFloatPlayer(win, item, audio) {
     const mb = main.document.getElementById('pp-vol-big');
     if (mb) mb.value = e.target.value;
   };
-  doc.getElementById('fw-seek').onclick = (e) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const frac = (e.clientX - r.left) / r.width;
-    if (audio && audio.duration) audio.currentTime = frac * audio.duration;
-  };
+  // Перемотка по шкале: клик И протяжка пальцем (pointer-capture), как в ПК-доке.
+  // Источник времени — тот же, что в sync(): при gapless (_WA) перематываем _waSeek,
+  // иначе обычный audio.currentTime.
+  (() => {
+    const sk = doc.getElementById('fw-seek');
+    if (!sk) return;
+    let dragging = false;
+    const seekAt = (clientX) => {
+      const r = sk.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (clientX - r.left) / (r.width || 1)));
+      if (_waEnabled() && _WA.curSource) { const d = _waDuration(); if (d) _waSeek(frac * d); }
+      else if (audio && audio.duration) audio.currentTime = frac * audio.duration;
+    };
+    sk.addEventListener('pointerdown', (e) => { dragging = true; seekAt(e.clientX); try { sk.setPointerCapture(e.pointerId); } catch (_) {} e.preventDefault(); });
+    sk.addEventListener('pointermove', (e) => { if (dragging) seekAt(e.clientX); });
+    const end = (e) => { dragging = false; try { sk.releasePointerCapture(e.pointerId); } catch (_) {} };
+    sk.addEventListener('pointerup', end);
+    sk.addEventListener('pointercancel', end);
+  })();
+
+  // Включаем режим волны, только если ядро player_wave.js реально загрузилось.
+  const _rwOk = (typeof rwDraw === 'function' && typeof rwPalette === 'function');
+  if (_rwOk) { const sk = doc.getElementById('fw-seek'); if (sk) sk.classList.add('rw-on'); }
 
   // Live-sync from the main audio element (or WA gapless state).
   const sync = () => {
@@ -3430,6 +3456,29 @@ function _renderFloatPlayer(win, item, audio) {
     const pct = durSec ? (curSec / durSec * 100) : 0;
     const fill = doc.getElementById('fw-fill');
     if (fill) fill.style.width = pct + '%';
+    // Волна-шкала из ПК-версии. Перерисовываем на тех же тиках, что двигали полосу
+    // (timeupdate), поэтому плавность ровно как у прежней полосы — не хуже.
+    if (_rwOk) {
+      const cv = doc.getElementById('fw-wave');
+      if (cv && cv.clientWidth) {
+        let buffered = 0;
+        try {
+          if (audio && audio.buffered && audio.buffered.length)
+            buffered = audio.buffered.end(audio.buffered.length - 1) / (durSec || 1);
+        } catch (_) {}
+        // Цвет сервиса/переход берём из ГЛАВНОГО документа (там живёт --pp-svc),
+        // но idle делаем светлым: окно-плеер всегда на тёмном фоне.
+        const pal = rwPalette(document.documentElement);
+        pal.idle = 'rgba(255,255,255,.30)';
+        rwDraw(cv, {
+          artist: it.artist || it.label || '', title: it.title || '', duration: Math.round(durSec || 0),
+          progress: durSec ? curSec / durSec : 0, buffered: buffered,
+          width: cv.clientWidth, height: cv.clientHeight,
+          barWidth: 2, barGap: 1.5, pad: 2, glow: 4, soft: 0.06,
+          palette: pal
+        });
+      }
+    }
     const curEl = doc.getElementById('fw-cur');
     if (curEl) curEl.textContent = fmt(curSec);
     const durEl = doc.getElementById('fw-dur');
@@ -3575,6 +3624,12 @@ function fpToggleSleepMenu(ev) {
   ev?.stopPropagation();
   const pop = document.getElementById('fp-sleep-pop');
   if (!pop) return;
+  // #fullscreen-player держит transform → для position:fixed-детей он становится
+  // containing block, и попап (позиционируемый по ВЬЮПОРТ-координатам кнопки)
+  // уезжал за экран. Плюс его z (9750) ниже плеера (10300). Выносим в <body> и
+  // поднимаем выше плеера — тот же приём, что у .pp-wm.
+  if (pop.parentNode !== document.body) document.body.appendChild(pop);
+  pop.style.zIndex = '10350';
   if (pop.style.display !== 'none') { pop.style.display = 'none'; return; }
   pop.innerHTML = [
     [0,  t('sleep.off')],
