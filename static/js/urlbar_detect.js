@@ -37,7 +37,8 @@ function svcFromUrl(val) {
   if(val.includes('jiosaavn.com'))         return 'jiosaavn';
   if(val.includes('music.yandex.'))        return 'yandex';
   if(val.includes('bbc.co.uk'))            return 'bbc';
-  // Зеркало service_layer.detect_service: музыкальная витрина — тот же движок.
+  // Зеркало service_layer.detect_service: музыкальная витрина — тот же движок,
+  // но проверяем раньше общего хоста, чтобы правило читалось.
   if(val.includes('music.youtube.'))       return 'youtube';
   if(val.includes('youtube.com') || val.includes('youtu.be')) return 'youtube';
   return '';
@@ -206,6 +207,7 @@ function showStab(id, btn) {
     loadAuthStatus();
     pairFillHint();
     setChk('s-queue-autostart', c['queue-autostart']!==false);
+    if (window.RpQueueTidy) RpQueueTidy.fill(c);
     setChk('s-notify-on-done', !!c['notify-on-done']);
     // Release toasts default ON — the point of a watchlist is being told.
     setChk('s-notify-on-release', c['notify-on-release'] !== false);

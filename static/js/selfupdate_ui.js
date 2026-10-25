@@ -265,7 +265,10 @@ function toggleSetupConsole() {
   if(caret) caret.style.transform = hidden ? '' : 'rotate(-90deg)';
 }
 
+let _restartAppPending = false;
 async function restartApp() {
+  if (_restartAppPending) return;
+  _restartAppPending = true;
   await fetch('/api/restart', {method:'POST'}).catch(()=>{});
   toast('Restarting… reconnecting in 3s', 'var(--orange)');
   setTimeout(() => { location.reload(); }, 3500);
