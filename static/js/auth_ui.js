@@ -371,7 +371,12 @@ async function saveServiceTab(service) {
     const tok = gs('s-yandex-token'); if(tok !== undefined && !tok.startsWith('••')) cfg['yandex-token'] = tok;
   }
   Object.assign(S.config, cfg);
-  try { await api('POST','/api/config',cfg); toast(t('t.saved_ok'),'var(--green)'); }
+  try {
+    const _res = await api('POST','/api/config',cfg);
+    const _blk = (_res && _res.blocked) || [];
+    if (_blk.length) toast(t('t.saved_blocked') + ' ' + _blk.join(', '), 'var(--orange)');
+    else toast(t('t.saved_ok'),'var(--green)');
+  }
   catch(e) { toast('✗ '+e.message,'var(--red)'); }
 }
 
