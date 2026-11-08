@@ -14,6 +14,7 @@ Setup, tools and wrapper management routes.
   POST /api/wrapper/accounts/{slot}/remove — remove an added account (not slot 0)
   GET  /api/deezer/accounts         — list Deezer ARL accounts in the load-balance pool
   POST /api/deezer/accounts/add     — add an ARL account
+  POST /api/deezer/login            — sign in with login/password (multi), get ARLs
   POST /api/deezer/accounts/{slot}/remove — remove an added account (not slot 0)
   GET  /api/qobuz/accounts          — list Qobuz accounts in the load-balance pool
   POST /api/qobuz/accounts/add      — add an account (token or email/password mode)
@@ -44,6 +45,8 @@ import json
 import os
 import re
 import sys
+import time
+import uuid
 from pathlib import Path
 
 import httpx
@@ -518,7 +521,7 @@ async def wrapper_set_device_info():
     # без сети-бросания: при отсутствии сессии вернёт '' — тогда конфиг-витрина.
     cc = ""
     try:
-        cc = _router.local_wrapper_storefront(_cfg) or ""
+        cc = (await asyncio.to_thread(_router.local_wrapper_storefront, _cfg)) or ""
     except Exception:                                       # noqa: BLE001
         cc = ""
     cc = cc or str(_cfg.get("storefront") or "")
@@ -1434,6 +1437,154 @@ async def _qobuz_check_token(token: str) -> dict:
 @router.post("/api/deezer/accounts/add")
 async def deezer_accounts_add(body: dict):
     return await _fan_out(body, "arl", _deezer_add_one, "Deezer")
+
+
+async def _deezer_store_arl(arl: str, label: str) -> dict:
+    """Свежий ARL — в конфиг: пустой основной становится основным, занятый —
+    уходит в пул. Основную НЕ перезаписываем: при мультивходе так пропадала
+    бы учётка, добавленная строкой выше (та же ловушка, что у Tidal 15.10.2026)."""
+    main = str(_cfg.get("deezer-arl") or "").strip()
+    if not main:
+        _readmit("deezer_arl", arl)
+        _cfg["deezer-arl"] = arl
+        _cfg["deezer-arl-label"] = label
+        if _save_config:
+            try:
+                _save_config(_cfg)
+            except Exception as e:                              # noqa: BLE001
+                return {"ok": False, "msg_key": "err.cfg_save_failed",
+                        "msg": f"Не сохранил конфиг: {e}"}
+        return {"ok": True, "primary": True, "msg": "сохранён как основной ARL"}
+    if arl == main:
+        return {"ok": True, "primary": True, "msg": "этот ARL уже основной"}
+    existing = list(_cfg.get("deezer-accounts") or [])
+    if any(isinstance(a, dict) and a.get("arl") == arl for a in existing):
+        return {"ok": True, "msg": "этот ARL уже в пуле"}
+    return await _deezer_add_one({"arl": arl, "label": label})
+
+
+@router.post("/api/deezer/login")
+async def deezer_login_multi(body: dict):
+    """Вход в Deezer по логину и паролю — по паре на строку, последовательно.
+
+    Владелец присылает два текста: логины и пароли, строка = аккаунт. Каждый
+    вход идёт СВОЕЙ сессией (куки одного аккаунта не должны достаться другому),
+    полученный ARL проверяется и сохраняется: первый — в основной, остальные —
+    в пул. Пароли наружу не возвращаются, в ответе только исход и метаданные.
+
+    21.10.2026: ручка больше НЕ держит запрос открытым до конца пачки. Вход
+    20 аккаунтов шёл минуты, а туннель (serveo) в это время отдаёт пустой 502 —
+    владелец видел «сервер недоступен», хотя вход уже шёл. Теперь запускается
+    фоновая задача, а страница опрашивает `/api/deezer/login/status/{job}`.
+    """
+    from ripster import deezer_login as _dz
+    pairs, err = _dz.parse_pairs(body.get("logins"), body.get("passwords"))
+    if err:
+        return {**err, "results": []}
+    _dz_jobs_gc()
+    jid = uuid.uuid4().hex[:12]
+    _DZ_LOGIN_JOBS[jid] = {
+        "state": "running", "total": len(pairs), "done": 0, "ok_count": 0,
+        "results": [], "msg": "", "msg_key": "", "params": {},
+        "started_at": time.time(), "finished_at": None,
+    }
+    task = asyncio.create_task(_deezer_login_job(jid, pairs))
+    # Ссылку на задачу держим в самой записи: event loop хранит задачи слабо,
+    # и без ссылки пачка может исчезнуть на середине (документация asyncio).
+    _DZ_LOGIN_JOBS[jid]["task"] = task
+    return {"ok": True, "job": jid, "state": "running",
+            "total": len(pairs), "done": 0, "results": [],
+            "msg_key": "acc.deezer_login_started",
+            "msg": "Вход выполняется на сервере — можно закрыть страницу.",
+            "params": {"n": len(pairs)}}
+
+
+# Завершённые задачи входа живут час: страница забирает итог опросом, а пароли
+# в задаче вообще не лежат (только маскированные логины и сообщения).
+_DZ_LOGIN_JOBS: dict[str, dict] = {}
+_DZ_JOB_TTL_S = 3600
+_DZ_JOB_KEEP = 20
+
+
+def _dz_jobs_gc() -> None:
+    now = time.time()
+    for jid in [j for j, v in _DZ_LOGIN_JOBS.items()
+                if v.get("finished_at") and now - v["finished_at"] > _DZ_JOB_TTL_S]:
+        _DZ_LOGIN_JOBS.pop(jid, None)
+    done = sorted((v.get("finished_at") or 0, j)
+                  for j, v in _DZ_LOGIN_JOBS.items() if v.get("finished_at"))
+    for _, jid in done[:-_DZ_JOB_KEEP]:
+        _DZ_LOGIN_JOBS.pop(jid, None)
+
+
+def _dz_job_view(job: dict) -> dict:
+    return {"ok": True, "state": job.get("state") or "running",
+            "total": job.get("total") or 0, "done": job.get("done") or 0,
+            "ok_count": job.get("ok_count") or 0,
+            "results": list(job.get("results") or []),
+            "msg": job.get("msg") or "", "msg_key": job.get("msg_key") or "",
+            "params": dict(job.get("params") or {})}
+
+
+@router.get("/api/deezer/login/status/{job_id}")
+async def deezer_login_status(job_id: str):
+    job = _DZ_LOGIN_JOBS.get(job_id)
+    if not job:
+        return {"ok": False, "state": "unknown", "results": [],
+                "msg_key": "acc.deezer_login_lost",
+                "msg": ("Задача входа не найдена — сервер перезапускался. "
+                        "Аккаунты, сохранённые до перезапуска, остались в пуле; "
+                        "проверь список и повтори неудачные.")}
+    return _dz_job_view(job)
+
+
+async def _deezer_login_job(job_id: str, pairs: list[tuple[str, str]]) -> None:
+    """Фоновая пачка входов. Обновляет задачу по ходу, чтобы страница видела
+    прогресс; пароли остаются только в локальных переменных и не пишутся в
+    задачу."""
+    from ripster import deezer_login as _dz
+    job = _DZ_LOGIN_JOBS.get(job_id)
+    if not job:
+        return
+    results, ok_n = [], 0
+    try:
+        for i, (mail, pwd) in enumerate(pairs, 1):
+            r = await _dz.login(mail, pwd)
+            row = {"i": i, "login": _dz.mask_login(mail), "ok": bool(r.get("ok"))}
+            if r.get("ok"):
+                info = r.get("info") or {}
+                country = str(info.get("country") or "").upper()
+                label = f"Deezer {country}" if country else "Deezer"
+                add = await _deezer_store_arl(r["arl"], label)
+                row.update({"ok": bool(add.get("ok")), "label": label,
+                            "country": country, "plan": str(info.get("plan") or ""),
+                            "primary": bool(add.get("primary")),
+                            "msg": add.get("msg") or "",
+                            "msg_key": add.get("msg_key") or ""})
+                ok_n += 1 if row["ok"] else 0
+            else:
+                row["msg"] = r.get("msg") or "Вход не удался."
+                row["msg_key"] = r.get("msg_key") or ""
+            results.append(row)
+            job["results"] = list(results)
+            job["done"] = i
+            job["ok_count"] = ok_n
+            if i < len(pairs):
+                await asyncio.sleep(0.8)      # не долбим форму входа очередью
+        fails = "; ".join(f"{x['login']} — {x['msg']}" for x in results if not x["ok"])
+        job.update({"msg": f"Вошли {ok_n} из {len(results)}." + (f" Не вошли: {fails}" if fails else ""),
+                    "msg_key": "acc.deezer_login_many",
+                    "params": {"n": ok_n, "m": len(results)}})
+    except asyncio.CancelledError:
+        job.update({"msg": "Вход прерван остановкой сервера. Сохранённые аккаунты остались в пуле.",
+                    "msg_key": "acc.deezer_login_interrupted"})
+        raise
+    except Exception as e:                                        # noqa: BLE001
+        job.update({"msg": f"Вход прерван ошибкой: {type(e).__name__}.",
+                    "msg_key": "acc.deezer_login_interrupted"})
+    finally:
+        job["state"] = "done"
+        job["finished_at"] = time.time()
 
 
 @router.post("/api/soundcloud/accounts/add")
@@ -2845,7 +2996,13 @@ async def accounts_overview():
         """
         from ripster import quality_tiers as _qt
         dl = row.get("sub_days_left")
-        if row.get("sub_active") is False or (isinstance(dl, int) and dl < 0):
+        # Прошедшая дата сама по себе тариф не прячет: у автопродлеваемых подписок
+        # end_date показывает прошлый период, а учётка отдаёт lossless сейчас.
+        # Прячем как «истёкший» только при ЖИВОМ отказе (sub_active=False) или
+        # когда дата прошла И качать нечем (eligible/lossless/hires пусты). Живой
+        # сигнал сильнее арифметики по дате (владелец 23.10.2026).
+        _eligible = bool(row.get("eligible") or row.get("lossless") or row.get("hires"))
+        if row.get("sub_active") is False or (isinstance(dl, int) and dl < 0 and not _eligible):
             return {"tier": "", "ceiling": None, "tier_hidden": "expired"}
         alive = [s.get("alive") for s in slots if s.get("alive") is not None]
         if alive and all(a is False for a in alive):

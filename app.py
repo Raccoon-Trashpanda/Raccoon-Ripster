@@ -1127,15 +1127,46 @@ def _refill_bucket(bucket: dict, now: float) -> None:
                            bucket["tokens"] + elapsed * (_RATE_LIMIT_CFG["rate"] / 60.0))
     bucket["last"] = now
 
+def _pub_url_host() -> str:
+    """Хост текущего public-url (живьём из конфига, без I/O) — чтобы узнавать
+    туннель с произвольным доменом (ngrok --domain), а не только статику."""
+    pub = (config.get("public-url") or "").strip()
+    if not pub:
+        return ""
+    try:
+        return (urlparse(pub if "://" in pub else f"https://{pub}").hostname or "").lower()
+    except Exception:
+        return ""
+
 @app.middleware("http")
 async def _rate_limit(request: Request, call_next):
-    client = request.client
-    if client and client.host in ("127.0.0.1", "::1", "localhost"):
-        return await call_next(request)
+    # Статику и ping не лимитируем никогда (здоровьечек + кэш-безопасно).
     path = request.url.path
     if path.startswith("/static/") or path == "/api/ping":
         return await call_next(request)
-    ip = client.host if client else "unknown"
+    client = request.client
+    peer = client.host if client else "unknown"
+    # S6-N2 (аудит 2026-11): РАНЬШЕ любой loopback-пир пропускался как «владелец
+    # локально». Но serveo форвардит туннель с 127.0.0.1 — то есть ВЕСЬ внешний
+    # трафик шёл с loopback, и лимитер не видел ровно тех, против кого стоит.
+    # Запрос локален, только если И пир loopback, И Host не туннельный. Туннель
+    # лимитируем по реальному клиенту из X-Forwarded-For; берём ПРАВЫЙ элемент —
+    # его проставляет наш прокси (serveo/cloudflared), и подделать прибавлением
+    # слева клиент его не может, а дойти сюда с туннельным Host и loopback-пиром,
+    # минуя serveo, нельзя: сервер слушает только loopback/LAN.
+    host = (request.headers.get("host") or "").split(":")[0].lower()
+    is_tunnel = bool(host) and (
+        any(host == s or host.endswith("." + s) for s in _TRUSTED_HOST_SUFFIXES)
+        or host == _pub_url_host()
+    )
+    if peer in ("127.0.0.1", "::1", "localhost") and not is_tunnel:
+        return await call_next(request)
+    # Ключ ведра: для туннеля — реальный клиент, иначе — сам пир (LAN-устройство).
+    ip = peer
+    if is_tunnel:
+        xff = (request.headers.get("x-forwarded-for") or "").split(",")[-1].strip()
+        if xff:
+            ip = xff
     now = _time_module.time()
     if ip not in _RATE_LIMIT_BUCKETS:
         _RATE_LIMIT_BUCKETS[ip] = {"tokens": _RATE_LIMIT_CFG["burst"], "last": now}
@@ -1181,7 +1212,9 @@ async def _security_headers(request: Request, call_next):
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     csp_parts = [
         "default-src 'self'",
-        "script-src 'self' 'unsafe-inline'",
+        # 'wasm-unsafe-eval' — узкое разрешение только на WebAssembly (temari.wasm,
+        # браузерная расшифровка Apple ALAC); eval() остаётся запрещён.
+        "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob: https:",
         "font-src 'self' data:",

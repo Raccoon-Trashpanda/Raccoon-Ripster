@@ -90,7 +90,7 @@ function resolveQuality(service) {
   // Services that simply do not have an Apple-style quality ladder. Falling
   // through to the global (Apple) default made a BBC card claim 'alac' before
   // the real list loaded — BBC Sounds only ever yields MP3 320.
-  const fixed = { bbc: 'mp3', soundcloud: 'hq' };
+  const fixed = { bbc: 'mp3', soundcloud: 'hq', youtube: 'aac_128' };
   if (fixed[service]) return fixed[service];
   return c['quality'] || 'alac';
 }
@@ -159,8 +159,8 @@ function _histRender() {
   if(emp) emp.style.display = items.length ? 'none' : '';
   if(!list) return;
 
-  const SVC_COLOR = {apple:'#fc3c44', deezer:'#a238ff', qobuz:'#1b68d3', tidal:'#00d4b3', spotify:'#1db954'};
-  const SVC_LABEL = {apple:'A', deezer:'D', qobuz:'Q', tidal:'T', spotify:'S'};
+  const SVC_COLOR = {apple:'#fc3c44', deezer:'#a238ff', qobuz:'#1b68d3', tidal:'#00d4b3', spotify:'#1db954', youtube:'#ff0000'};
+  const SVC_LABEL = {apple:'A', deezer:'D', qobuz:'Q', tidal:'T', spotify:'S', youtube:'Y'};
   const statusIcon = s => s === 'error' ? '<span style="color:var(--red);font-weight:700">✗</span>'
                         : s === 'cancelled' ? '<span style="color:var(--orange)">⏹</span>'
                         : '<span style="color:var(--green);font-weight:700">✓</span>';

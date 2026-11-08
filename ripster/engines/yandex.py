@@ -19,7 +19,7 @@ import re
 import sys
 from pathlib import Path
 
-from .base import EngineBase, EngineResult
+from .base import EngineBase, EngineResult, Event, EventKind, LineLevel, _strip_ansi
 from .registry import register
 from ripster.py_runtime import app_python
 
@@ -65,6 +65,20 @@ def _ym_cover(uri: str, size: str = "600x600") -> str:
 @register
 class YandexEngine(EngineBase):
     name = "yandex"
+
+    # Запрошенное качество доходит до движка только в build_cmd — ни iter_events,
+    # ни is_finished его не получают. Раннер заводит СВОЙ экземпляр движка на
+    # задачу (registry.get_engine → cls()), поэтому stash на экземпляре — это
+    # состояние одного прогона, а не общая переменная на все задачи сразу.
+    _requested_ymd_q: str = ""
+    _shortfall_warned: bool = False
+
+    _SHORTFALL_MSG = (
+        "Yandex served lossy {codec} instead of FLAC. Two possible causes: "
+        "(1) this track has NO lossless master on Yandex (per-track catalog gap — "
+        "the account/token is fine, verified on other tracks), or (2) the token's "
+        "account has no active Yandex Plus. Delivered file is NOT lossless."
+    )
 
     def qualities(self) -> list[dict]:
         return [{**q, "engine": self.name} for q in _QUALITIES]
@@ -192,6 +206,10 @@ class YandexEngine(EngineBase):
         token = (config.get("yandex-token") or "").strip()
         out_path = config.get("yandex-save-path") or config.get("save-path", "downloads")
         q = _QMAP.get((quality or "").lower(), "2")
+        # Память о том, что именно просили: без неё движок не может отличить
+        # законный lossy-заказ от фолбэка, когда Яндекс вместо FLAC отдаёт AAC.
+        self._requested_ymd_q = q
+        self._shortfall_warned = False
         try:
             Path(out_path).mkdir(parents=True, exist_ok=True)
         except Exception:
@@ -224,7 +242,47 @@ class YandexEngine(EngineBase):
     # гарантирует, Яндекс отдаёт что есть на конкретный трек.
     _RE_GOT_CODEC = re.compile(r"\[\s*(FLAC|AAC[^\]]*|MP3[^\]]*)\s*\]", re.I)
 
-    def is_finished(self, log_text: str, rc: int = -1) -> EngineResult:
+    def _printed_codec(self, text: str) -> str:
+        """Кодекс из строки ymd («[AAC 256kbps] …») — как есть напечатано, или ''."""
+        m = self._RE_GOT_CODEC.search(text or "")
+        return m.group(1).strip() if m else ""
+
+    def _is_shortfall(self, codec: str) -> bool:
+        """Просили FLAC (--quality 2), а напечатан lossy-кодекс.
+
+        Пустой `codec` — не недобор, а незнание: выдумывать флаг по строке без
+        кодека значит врать в другую сторону.
+        """
+        if self._requested_ymd_q != "2" or not codec:
+            return False
+        return not codec.lower().startswith("flac")
+
+    def iter_events(self, line: str, *, progress: tuple[int, int]):
+        clean = _strip_ansi(line)
+        yield Event(kind=EventKind.LINE, message=clean,
+                    level=LineLevel(self.classify_line(clean)))
+
+        # Ранний warning, ещё в потоке: человек видит подмену качества до того,
+        # как задача станет «готово», а не постфактум в истории. Одно на прогон
+        # — на альбоме из 20 треков двадцать одинаковых строк вытеснили бы из
+        # консоли всё остальное.
+        if self._requested_ymd_q == "2" and not self._shortfall_warned:
+            codec = self._printed_codec(clean)
+            if self._is_shortfall(codec):
+                self._shortfall_warned = True
+                yield Event(kind=EventKind.LINE, level=LineLevel.WARN,
+                            message=self._SHORTFALL_MSG.format(codec=codec))
+
+        new_cur, new_tot = self.parse_progress(clean, *progress)
+        if (new_cur, new_tot) != progress:
+            yield Event(kind=EventKind.PROGRESS, current=new_cur, total=new_tot)
+
+    def is_finished(self, log_text: str, rc: int = -1, *, requested: str = "") -> EngineResult:
+        if requested:
+            # Явный запрос — для вызывающих мимо build_cmd (тесты, ночной аудит).
+            # В продукте запрошенное качество уже лежит в _requested_ymd_q.
+            rq = requested.strip().lower()
+            self._requested_ymd_q = rq if rq in ("0", "1", "2") else _QMAP.get(rq, "2")
         downloaded = len(_RE_DOWNLOADING.findall(log_text))
         low = log_text.lower()
 
@@ -255,7 +313,11 @@ class YandexEngine(EngineBase):
                 actual = "aac_64" if "64" in g else "aac_192"
             elif g.startswith("mp3"):
                 actual = "mp3"
-            return EngineResult(True, tracks_ok=downloaded, quality_actual=actual)
+            # Недобор: FLAC просили, lossy приехало. Файл на диске есть, поэтому
+            # `success` остаётся истиной — но зелёным он не чистый, флаг обязан
+            # дойти до человека (см. quality_shortfall в base.EngineResult).
+            return EngineResult(True, tracks_ok=downloaded, quality_actual=actual,
+                                quality_shortfall=self._is_shortfall(got))
 
         # rc==0 but nothing downloaded — likely all unavailable (no Plus / region)
         if _RE_UNAVAIL.search(log_text):

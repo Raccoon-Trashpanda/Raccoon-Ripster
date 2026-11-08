@@ -349,6 +349,66 @@ async def admin_quota(request: Request):
                         status_code=200 if out.get("ok") else 404)
 
 
+@router.get("/api/relay/mykey")
+async def my_key(request: Request):
+    """Ключ реле для ТЕКУЩЕЙ руки — чтобы веб-морда сама сходила на /relay/* и
+    расшифровала Apple в браузере, разгрузив наш ПК.
+
+    Короткоживущесть здесь настоящая, а не на словах: TTL в сторе нет, поэтому
+    КАЖДЫЙ вызов СНАЧАЛА отзывает прежний ключ той же метки и выпускает свежий.
+    Утёкший из DevTools rk-ключ живёт ровно до следующей загрузки страницы
+    владельцем/гостем, а пока жив — зажат квотой. Плаинтекст уходит один раз.
+
+    • владелец → единый ключ "web-morda" со щедрой (дефолтной) квотой;
+    • гость    → ключ "web-guest:<sid8>" с жёсткой квотой, свой на сессию;
+    • иначе    → 401.
+    """
+    if not bool(_cfg.get("relay-enabled", False)):
+        return _env(503, "реле выключено", status=503)
+
+    owner = _is_owner(request)
+    guest = (not owner) and _auth.is_guest_role(request)
+    if not owner and not guest:
+        return _env(401, "нужна сессия", status=401)
+
+    if owner:
+        label = "web-morda"
+        quota = {}                       # 0/отсутствие → наследовать дефолт хозяина
+    else:
+        import hashlib
+        seed = (request.cookies.get("ripster-guest", "")
+                or _auth._client_ip(request) or "anon")
+        sid8 = hashlib.sha256(seed.encode("utf-8", "replace")).hexdigest()[:8]
+        label = f"web-guest:{sid8}"
+        quota = {
+            "qps":         _int_cfg("relay-guest-qps", 4),
+            "concurrency": _int_cfg("relay-guest-concurrency", 2),
+            "per_hour":    _int_cfg("relay-guest-per-hour", 400),
+            "per_day":     _int_cfg("relay-guest-per-day", 2000),
+        }
+
+    # ротация: гасим прежний одноимённый ключ, чтобы активных не копилось и
+    # старый (возможно подсмотренный) перестал работать сразу.
+    try:
+        relay_store.revoke(label)
+    except Exception:                                           # noqa: BLE001
+        pass
+
+    cap = _int_cfg("relay-max-keys", 50)
+    if cap > 0 and relay_store.count_active() >= cap:
+        return JSONResponse({"code": 429, "msg_key": "err.relay_cap",
+                             "params": {"cap": cap},
+                             "msg": f"потолок активных ключей {cap}"},
+                            status_code=429)
+
+    plain, ref = relay_store.issue(
+        label=label, owner=("owner" if owner else "guest"), quota=quota)
+    _log(ref[:8], "mykey", 200, "owner" if owner else "guest")
+    return JSONResponse({"code": 0, "data": {
+        "key": plain, "ref": ref, "role": "owner" if owner else "guest",
+        "shown_once": True}})
+
+
 async def _json_body(request: Request) -> dict:
     try:
         body = await request.json()

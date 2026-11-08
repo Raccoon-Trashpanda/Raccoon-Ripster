@@ -229,6 +229,16 @@ function ppOverflowToggle(ev) {
   if (ev) ev.stopPropagation();
   var menu = ppBarMenu();
   if (!menu) return;
+  // Кнопки, переложенные в меню «⋯», сохраняют свои onclick, но само меню не
+  // закрывают — выбор пункта (напр. «Трек-лист») оставлял ⋯ открытым поверх
+  // всего. Делегат на всплытии: действие кнопки отрабатывает первым, затем меню
+  // закрывается. Вешаем один раз.
+  if (!menu._dismissWired) {
+    menu.addEventListener('click', function (e) {
+      if (e.target && e.target.closest && e.target.closest('button')) ppBarCloseMenus();
+    });
+    menu._dismissWired = true;
+  }
   var open = menu.classList.contains('open');
   ppBarCloseMenus();
   if (!open) menu.classList.add('open');

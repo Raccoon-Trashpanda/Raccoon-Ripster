@@ -45,6 +45,8 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from mutagen.flac import FLAC
 from mutagen.mp4 import MP4
 
+from ripster import mixcue
+
 router = APIRouter()
 _cfg: dict = {}
 
@@ -691,6 +693,62 @@ async def lib_file(request: Request, p: str = Query(...)):
             "Content-Length": str(length),
         },
     )
+
+
+# ── CUE tracklist for a one-file mix (DJ mix / album image + sidecar .cue) ────
+
+def _find_sidecar_cue(audio: Path) -> Path | None:
+    """The .cue that belongs to *audio*: a same-stem sibling (mix.flac →
+    mix.cue) wins; else the lone .cue in the folder; else the .cue whose FILE
+    line names this audio. None when there is no confident match."""
+    same = audio.with_suffix(".cue")
+    if same.is_file():
+        return same
+    try:
+        cues = sorted(audio.parent.glob("*.cue"))
+    except Exception:
+        return None
+    if len(cues) == 1:
+        return cues[0]
+    want = audio.name.lower()
+    for c in cues:
+        try:
+            if want in c.read_text(encoding="utf-8", errors="replace").lower():
+                return c
+        except Exception:
+            continue
+    return None
+
+
+@router.get("/api/library/cue")
+async def lib_cue(p: str = Query(...)):
+    """Timed tracklist for a local audio file from its sidecar CUE sheet, so the
+    player can show per-track chapters for a one-file DJ mix / album image.
+    Returns {found, tracks:[{num,seconds,artist,title,label}], album,
+    source:'cue'}; found:false (not an error) when there is no CUE."""
+    real = _safe_resolve(p)
+    if not real.is_file():
+        raise HTTPException(404, "File not found")
+    cue = _find_sidecar_cue(real)
+    if cue is None:
+        return {"found": False, "tracks": []}
+    try:
+        info = await asyncio.to_thread(mixcue.parse_cue, str(cue))
+    except Exception:
+        return {"found": False, "tracks": []}
+    out: list[dict] = []
+    for tr in info.get("tracks") or []:
+        title = (tr.get("title") or "").strip()
+        artist = (tr.get("artist") or "").strip()
+        label = f"{artist} — {title}" if artist and title else (title or artist)
+        if not label:
+            continue
+        out.append({"num": tr.get("num"),
+                    "seconds": round(float(tr.get("start") or 0.0), 3),
+                    "artist": artist, "title": title, "label": label})
+    out.sort(key=lambda x: x["seconds"])
+    return {"found": len(out) > 0, "tracks": out,
+            "album": info.get("album") or "", "source": "cue"}
 
 
 # ── Local mix (Apple/local album → ordered playable tracks) ───────────────────

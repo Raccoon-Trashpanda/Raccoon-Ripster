@@ -25,6 +25,13 @@ _PATTERNS: list[tuple[str, "re.Pattern[str]", str]] = [
          # Qobuz «not streamable in your territory», Beatport «Territory
          # Restricted» без слова region, русский вердикт Deezer.
          r"|not streamable in your territory|territory[\s\-]?restricted"
+         # 27.09.2026 (ночной прогон Qwen): собственные формулировки BBC Sounds.
+         # BBC пишет гео-стену без слов «region»/«country» вообще — «… is not
+         # available in your area» и «… only available in the UK». До этого обе
+         # строки классификатор не узнавал, и задача оставалась с общим текстом
+         # движка («check the log for the ERROR line»), из которого регион не
+         # вывести; авто-повтор крутил ссылку, которая не отдаст контент никогда.
+         r"|not available in your area|only available in the uk"
          r"|закрыт\w* для страны|недоступн\w* в регионе", re.I),
      "недоступно в регионе твоего аккаунта (гео-блок) — попробуй другой сервис "
      "(Apple/Qobuz/Deezer/Tidal) или смени регион аккаунта в Настройках."),

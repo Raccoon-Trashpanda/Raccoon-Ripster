@@ -438,6 +438,15 @@ DEFAULT_CONFIG: dict = {
     # как было до 22.09.2026). Пишется в corridor settings.json перед прогоном,
     # читает модуль; потолок 6 держит движок (orpheus_jiosaavn._jiosaavn_parallel).
     "jiosaavn-parallel-count": 3,
+    # ── YouTube (yt-dlp, без учётки) ─────────────────────────────────────────
+    "youtube-save-path": "",
+    # ── Sber Zvuk ────────────────────────────────────────────────────────────
+    # Без zvuk-token движок отказывает до старта дочернего процесса; поля здесь
+    # ровно для того, чтобы POST /api/config их не терял (белый список —
+    # ripster/security.py).
+    "zvuk-token":   "",
+    "zvuk-quality": "flac",
+    "zvuk-save-path": "",
 }
 
 

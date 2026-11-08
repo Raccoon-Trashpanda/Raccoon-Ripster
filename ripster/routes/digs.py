@@ -183,7 +183,7 @@ async def digs_profile(limit: int = 40, genres: int = 1, force: int = 0):
     if (not force and _cache["data"] is not None and _cache["key"] == key
             and now - _cache["ts"] < _TTL):
         return {**_cache["data"], "cached": True}
-    data = await _digs.build_profile(limit=limit, with_genres=bool(genres))
+    data = await _digs.build_profile(limit=limit, with_genres=bool(genres), cfg=_cfg)
     _cache.update({"data": data, "ts": now, "key": key})
     return {**data, "cached": False}
 

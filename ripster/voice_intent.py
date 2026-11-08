@@ -84,7 +84,8 @@ _CONTROL_PATTERNS: list[tuple[str, str]] = [
     (r"(останови\w*\s+загрузк|стоп\s+загруз|stop\s+queue|отмени\s+вс[её])", "stop_queue"),
     (r"(очист\w*|clear|сотри\s+очеред|убери\s+вс[её]\s+из\s+очеред)", "clear_queue"),
     (r"(что\s+в\s+очеред|статус|покажи\s+очеред|сколько\s+в\s+очеред|queue\s+status)", "status"),
-    (r"(текст\s+песни|покажи\s+текст|лирик\w*|lyrics|слова\s+песни)", "lyrics"),
+    (r"(текст\s+песн\w*|текст\s+трек\w*|покажи\s+текст|лирик\w*|lyrics"
+     r"|слова\s+песн\w*|слова\s+трек\w*)", "lyrics"),
     (r"\b(следующ\w*|next|переключи\s+вперёд|дальше\s+трек)\b", "next"),
     (r"\b(предыдущ\w*|назад\s+трек|previous|prev)\b", "prev"),
     (r"\b(продолж\w*|возобнов\w*|resume|дальше\s+играй|снова\s+играй)\b", "resume"),
@@ -127,8 +128,8 @@ _TRACK_FACTS = re.compile(
 # Служебные слова команды зачитывания текста: вне них /api/lyrics ищет песню
 # по фразе «покажи текст …» и не находит ничего.
 _LYRICS_STRIP = re.compile(
-    r"(покажи\s+текст|покажи\s+лирик\w*|текст\s+песн\w*|текст\s+трек\w*|текст"
-    r"|лирик\w*|слова\s+песн\w*|слова|песн\w*|lyrics|song)", re.I)
+    r"(покажи\s+текст|текст\s+песн\w*|текст\s+трек\w*|текст"
+    r"|лирик\w*|слова\s+песн\w*|слова\s+трек\w*|слова|песн\w*|lyrics|song)", re.I)
 
 _TRACK_FACTS_STRIP = re.compile(
     r"(расскажи\s+(о|про)|что\s+(это\s+)?за\s+(песн\w*|трек\w*|альбом\w*|композиц\w*)"
@@ -585,13 +586,16 @@ def _parse_one(fragment: str) -> Intent:
         if re.search(rx, low):
             it = Intent(action=action, raw=raw)
             if action == "lyrics":
-                it.query = _strip_entities(text)
-                cut = _LYRICS_STRIP.sub(" ", it.query)
+                # Служебные слова вырезаем ИЗ ФРАЗЫ КАК СКАЗАНО, до _strip_entities:
+                # иначе он съедает «трек» из «трека» и от «текст трека Мяу» остаётся
+                # осколок «а» (группа «текст трек…» в _LYRICS_STRIP тогда не находит
+                # ничего и название уезжает в поиск с мусором).
+                cut = _LYRICS_STRIP.sub(" ", text)
+                cut = _strip_entities(cut)
                 cut = re.sub(r"\s+", " ", cut).strip(" ,.-—:?")
                 # «текст» может быть частью названия — если после вычёркивания
                 # ничего не осталось, оставляем как сказано
-                if cut:
-                    it.query = cut
+                it.query = cut if cut else _strip_entities(text)
             return it
 
     # 1.5) таймер — РАНЬШЕ play («поставь таймер» не должно уйти в play)

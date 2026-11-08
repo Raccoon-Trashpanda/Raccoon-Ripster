@@ -220,6 +220,15 @@ def _sp_bg_state_reset() -> None:
 def install(app, ctx) -> None:
     global _config
     _config = ctx.config
+    # S7-N7 (аудит 2026-11): без configure() дисковая память маршрутов лейблов
+    # выключена — выученное «какой источник отвечает на этот лейбл» терялось
+    # каждый рестарт. Подключаем файл рядом с остальным состоянием.
+    try:
+        from pathlib import Path
+        from ripster import label_sources as _ls
+        _ls.configure(Path(ctx.base_dir) / "label_routes.json")
+    except Exception:
+        pass
     app.include_router(router)
 
 
@@ -686,7 +695,18 @@ async def api_search(q: str, service: str = "apple", type: str = "album", limit:
 
     result = await _dispatch_search(q, service, type, limit, country)
     if type == "album" and isinstance(result, dict) and "error" not in result:
-        result = await _with_artist_discography(q, service, country, result)
+        # Общий потолок на обогащение дискографией. Внутри два последовательных
+        # wait_for (поиск артиста + его релизы) могли сложиться до ~14s и увести
+        # ответ за таймаут туннеля → 502 у пользователя (наблюдалось при наплыве
+        # фоновых задач, напр. скане радара). Единый дедлайн держит album-поиск
+        # в пределах base+6.5s; не успели — отдаём базовую выдачу, как было.
+        import asyncio as _aio
+        base = result
+        try:
+            result = await _aio.wait_for(
+                _with_artist_discography(q, service, country, result), 6.5)
+        except Exception:                                      # noqa: BLE001
+            result = base
     if isinstance(result, dict) and "error" not in result:
         if len(_search_cache) >= _SEARCH_CACHE_MAX:       # листание не раздувает память
             for k in [k for k, (_, exp) in _search_cache.items() if exp <= now]:

@@ -433,7 +433,8 @@ async def enrich_genres(names: list[str]) -> dict:
 
 # ── Профиль ───────────────────────────────────────────────────────────────────
 
-async def build_profile(limit: int = 40, with_genres: bool = True) -> dict:
+async def build_profile(limit: int = 40, with_genres: bool = True,
+                        cfg: dict | None = None) -> dict:
     """Профиль вкуса: артисты-опоры по весу + жанры по весу.
 
     Ничего не рекомендует и никуда не ходит за чартами — это намеренно. Сначала
@@ -446,8 +447,28 @@ async def build_profile(limit: int = 40, with_genres: bool = True) -> dict:
     n_wl = _collect_watchlist(acc)
     _collect_history(acc)
 
+    # Профиль ВЛАДЕЛЬЦА — только по его собственной активности. В
+    # ripster_stats.db лежат ещё и загрузки/плеи гостей (бот, гостевые ссылки);
+    # раньше этот фильтр стоял ТОЛЬКО в подсказке /api/nudge, а сам профиль —
+    # его едят Раскопки, радар и taste.py — отдавался сырым, и чужие артисты
+    # (индийский пласт, System F и пр.) пачкали веса и жанровую картину.
+    # Переиспользуем ту же foreign_artists: «чужой» — лишь тот, у кого НЕТ
+    # независимого следа владельца (защита Volen Sentir), с учётом
+    # digs-favorite/exclude-artists. cfg=None оставляет базовый фильтр рабочим
+    # (гостевые IP + кэш бота). Это первый «пер-юзерный» профиль, сделанный
+    # честно: владелец = пользователь №0 (см. docs/discovery_research.md).
+    try:
+        from ripster.digs_finds import foreign_artists as _foreign
+        alien = _foreign(cfg)
+    except Exception:
+        alien = set()
+
     artists = []
     for key, rec in acc.items():
+        # Шоу/лейблы оставляем (отдельный жанровый сигнал и источник гостей);
+        # чисто гостевых артистов убираем из профиля владельца.
+        if key in alien and key not in shows:
+            continue
         display = max(rec["display"].items(), key=lambda kv: kv[1])[0]
         artists.append({
             "key":       key,

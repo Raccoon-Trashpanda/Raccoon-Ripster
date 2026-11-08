@@ -186,6 +186,8 @@ async def discogs_genre(artist: str, title: str) -> str | None:
 
 
 _RESOLVER: "object | None" = None
+# S7-N6 (аудит 2026-11): троттл записи genre_trust.json — подробности в best_genre.
+_LAST_TRUST_SAVE: float = 0.0
 
 
 def _resolver():
@@ -259,6 +261,18 @@ async def best_genre(artist: str, title: str, beatport_token: str = "",
         return None, ""
 
     out = _resolver().resolve_and_learn(votes)
+    # S7-N6 (аудит 2026-11): выученное доверие к источникам копилось в памяти, но
+    # на диск не писалось — рестарт обнулял самокоррекцию. Пишем атомарно и С
+    # ТРОТТЛОМ: best_genre зовётся до 40× подряд на маршрут, genre_trust.json
+    # маленький — сохраняем не чаще раза в 30 с.
+    global _LAST_TRUST_SAVE
+    _now = time.time()
+    if _now - _LAST_TRUST_SAVE >= 30.0:
+        _LAST_TRUST_SAVE = _now
+        try:
+            _resolver().save()
+        except Exception:
+            pass
     label = out.get("genre")
     if not label:
         return None, ""

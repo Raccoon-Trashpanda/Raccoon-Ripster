@@ -854,6 +854,99 @@ async function addDeezerAccount() {
   } catch(e) { toast(t('t.error'), 'var(--red)'); }
 }
 
+// Вход по логину/паролю: пары «логин/пароль» построчно. Сервер выполняет пачку
+// ФОНОМ: держать запрос через туннель минутами нельзя — serveo в это время
+// отдаёт пустой 502, и владелец видел «сервер недоступен», хотя вход шёл.
+// Страница опрашивает прогресс. Поля видны целиком (просьба владельца), после
+// входа успешные пары освобождают поле, неудачные остаются для повтора.
+async function deezerLoginMulti() {
+  const loginsEl = document.getElementById('s-deezer-logins');
+  const passEl   = document.getElementById('s-deezer-passwords');
+  const statusEl = document.getElementById('s-deezer-login-status');
+  const outEl    = document.getElementById('s-deezer-login-results');
+  const btn      = document.getElementById('s-deezer-login-btn');
+  if(!loginsEl || !passEl) return;
+  const logins    = loginsEl.value.split('\n').map(s => s.trim()).filter(Boolean);
+  const passwords = passEl.value.split('\n').filter(s => s.trim() !== '');
+  if(!logins.length || !passwords.length) { toast(t('s.dz_login_need'), 'var(--red)'); return; }
+  if(logins.length !== passwords.length) {
+    toast(ti('s.dz_login_mismatch', {a: logins.length, b: passwords.length}), 'var(--red)');
+    return;
+  }
+  if(btn) btn.disabled = true;
+  if(statusEl) statusEl.textContent = t('s.dz_login_working');
+  if(outEl) outEl.innerHTML = '';
+  try {
+    const r = await api('POST', '/api/deezer/login',
+                        {logins: logins.join('\n'), passwords: passwords.join('\n')}, 30000);
+    // job — новый контракт (пачка в фоне); results без job — старый сервер,
+    // который отвечал всем ответом сразу.
+    const done = (r && r.job) ? await _deezerLoginWait(r.job, statusEl) : r;
+    if(!done) return;
+    _deezerLoginApply(done, logins, passwords, {statusEl, outEl, loginsEl, passEl});
+    loadDeezerAccounts();
+  } catch(e) {
+    if(statusEl) statusEl.textContent = '✗ ' + e.message;
+  } finally {
+    if(btn) btn.disabled = false;
+  }
+}
+
+// Опрос фоновой задачи. Ошибки получения статуса — не повод сдаваться сразу:
+// в окне перезапуска туннель отвечает пустым 502 около минуты, а вход на
+// сервере при этом идёт. «Задача не найдена» — честный конец: сервер поднялся
+// заново и забыл job (уже сохранённые аккаунты остались в пуле).
+async function _deezerLoginWait(job, statusEl) {
+  const deadline = Date.now() + 15 * 60 * 1000;      // 20 аккаунтов с запасом
+  let misses = 0;
+  while (Date.now() < deadline) {
+    await new Promise(res => setTimeout(res, 2000));
+    let p;
+    try {
+      p = await api('GET', '/api/deezer/login/status/' + encodeURIComponent(job), null, 20000);
+    } catch(e) {
+      misses += 1;
+      if (misses <= 60) {
+        if (statusEl) statusEl.textContent = t('s.dz_login_retrying');
+        continue;
+      }
+      if (statusEl) statusEl.textContent = '✗ ' + e.message;
+      return null;
+    }
+    misses = 0;
+    if (!p || p.state === 'unknown') {
+      if (statusEl) statusEl.textContent = t('s.dz_login_lost');
+      return null;
+    }
+    if (statusEl) statusEl.textContent = ti('s.dz_login_progress',
+                                            {a: p.done || 0, b: p.total || 0});
+    if (p.state === 'done') return p;
+  }
+  if (statusEl) statusEl.textContent = t('s.dz_login_timeout');
+  return null;
+}
+
+function _deezerLoginApply(r, logins, passwords, els) {
+  const rows = r.results || [];
+  if(els.outEl) {
+    els.outEl.innerHTML = rows.map(x => {
+      const meta  = [x.country, x.plan, x.label].filter(Boolean).join(' · ');
+      const where = x.ok ? (x.primary ? t('s.dz_login_primary') : t('s.dz_login_pool')) : (x.msg || '');
+      return `<div style="color:${x.ok ? 'var(--green)' : 'var(--red)'}">${x.ok ? '✅' : '❌'} ` +
+             escapeHtml(x.i + '. ' + (x.login || '')) + (meta ? ' — ' + escapeHtml(meta) : '') +
+             (where ? ' · ' + escapeHtml(where) : '') + '</div>';
+    }).join('');
+  }
+  if(els.statusEl) els.statusEl.textContent = r.msg || '';
+  if(rows.length) {
+    const processed = new Set(rows.map(x => x.i - 1));
+    const failed    = new Set(rows.filter(x => !x.ok).map(x => x.i - 1));
+    const keep      = (_, i) => failed.has(i) || !processed.has(i);
+    els.loginsEl.value = logins.filter(keep).join('\n');
+    els.passEl.value   = passwords.filter(keep).join('\n');
+  }
+}
+
 async function removeDeezerAccount(slot) {
   if(!confirm(t('dlg.pool_remove'))) return;
   try {

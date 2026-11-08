@@ -51,6 +51,7 @@ FALLBACK: dict[str, str] = {
     "console.lucida_failed": "⚠ Авто-установка Lucida не удалась: {err}",
     "console.lucida_installing": "📦 SoundCloud: устанавливаю движок Lucida (один раз, 1–2 мин)…",
     "console.lucida_manual": "✗ Движок SoundCloud (Lucida) не установлен. Открой Setup → SoundCloud и установи вручную (нужны интернет и git)",
+    "console.zvuk_no_token": "✗ Sber Zvuk: токен не задан (zvuk-token в config.yaml) — движок ещё не включён, загрузка недоступна",
     "console.node_failed": "⚠ Авто-установка Node не удалась: {err}",
     "console.node_installing": "📦 SoundCloud: ставлю Node.js 20 (старый или отсутствующий Node ломает Lucida)…",
     "console.node_missing": "✗ Node.js не найден для SoundCloud — установка не удалась",

@@ -846,20 +846,29 @@ def _sp_finalize_slot_login(slot: int, P: dict) -> dict:
 @router.get("/api/qualities")
 async def get_qualities_ep(service: str = ""):
     if service and service != "apple":
-        try:
-            return _get_engine(service).qualities()
-        except (KeyError, Exception):
-            pass
-        # A SERVICE key whose engine has a different name (jiosaavn →
-        # orpheus_jiosaavn, beatport → orpheus_beatport): without this the URL
-        # bar fell through to the Apple codec list for those services.
+        # Имя движка может отличаться от ключа сервиса (jiosaavn →
+        # orpheus_jiosaavn, beatport → orpheus_beatport): без второй попытки
+        # бар URL уезжал в список Apple для этих сервисов.
+        names = [service]
         try:
             from ripster.service_layer import engine_for_svc as _efs
-            _en = _efs(service)
+            _en = _efs(service) or ""
             if _en and _en != service:
-                return _get_engine(_en).qualities()
-        except (KeyError, Exception):
-            pass
+                names.append(_en)
+        except Exception as e:                       # noqa: BLE001
+            print(f"[qualities] engine_for_svc({service}): {e}", flush=True)
+        # ОСЕЧКА НЕ МОЛЧИТ. Раньше любой сбой (движка нет в реестре, `_get_engine`
+        # не внедрён, бешеная qualities()) проглатывался и проваливался в список
+        # движка по умолчанию: YouTube-ссылка получала Apple-кодеки, и человек
+        # выбирал FLAC там, где его не бывает. Теперь пустой ответ — честный
+        # признак того, что движок не резолвится, а не чужой список.
+        for name in names:
+            try:
+                return _get_engine(name).qualities()
+            except Exception as e:                   # noqa: BLE001
+                print(f"[qualities] {service} -> {name}: {type(e).__name__}: {e}",
+                      flush=True)
+        return []
     eng = _cfg.get("engine", "zhaarey")
     try:
         return _get_engine(eng).qualities()

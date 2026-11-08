@@ -395,7 +395,7 @@ body{display:flex;flex-direction:column}
 body{height:100%;margin:0}
 
 /* ── LAYOUT ── */
-.app{display:grid;grid-template-columns:220px minmax(0, 1fr);grid-template-rows:68px minmax(0, 1fr);flex:1 1 0;min-height:0;width:100vw;gap:0;overflow:hidden}
+.app{display:grid;grid-template-columns:220px minmax(0, 1fr);grid-template-rows:68px minmax(0, 1fr);flex:1 1 0;min-height:0;width:100%;gap:0;overflow:hidden}
 /* --ui-min-w — ПРЕДЕЛ сужения (владелец, 24.09.2026): ниже него настольный
    интерфейс НЕ сдавливается, а появляется горизонтальная прокрутка. Число
    измерено (tools/player_bar_layout_check.py, 24.09.2026): при 1060px на баре
@@ -1467,7 +1467,9 @@ body.guest-mode #guest-banner { display:flex; align-items:center; gap:10px; }
 #mobile-guest-bar { display:none }
 #mobile-guest-tabbar { display:none }
 @media(max-width:699px){
-  body.guest-mode #mobile-menu-btn  { display:none!important }
+  /* ☰ панель слева возвращена гостю (владелец 24.10): ящик гостево-фильтрован
+     (владельческие пункты .owner-only скрыты), кнопка в шапке — с нижними барами
+     не пересекается. Раньше пряталась — гость навигировал только нижним таб-баром. */
   body.guest-mode #mobile-tabbar    { display:none!important }
   body.guest-mode #mobile-guest-tabbar { display:flex!important }
   body.guest-mode #mobile-guest-bar { display:flex }
@@ -1983,6 +1985,36 @@ body.guest-mode #guest-banner { display:flex; align-items:center; gap:10px; }
       display:flex; gap:10px; justify-content:center; flex-wrap:wrap;
       padding: 8px 16px 18px;
     }
+    /* Панель текста. Правила переехали из inline-стилей index.html и перебивают
+       их !important — иначе ровно та же геометрия дублировалась бы в двух
+       местах и разъезжалась при первой же правке (замер 20.10: inline-отступ
+       32vh не давал первой строке встать по центру 60%-й панели, текст лежал
+       внизу под ~400px мёртвой чёрной полосы). */
+    #fp-lyrics{
+      display:none; position:absolute !important; left:0; right:0; bottom:0;
+      max-height:60%; box-sizing:border-box;
+      /* position:relative ОБЯЗАТЕЛЕН: строки центрируются по цепочке
+         offsetParent (_lrcTopIn), и если панель статична, её дети «прыгают»
+         сразу к #fullscreen-player — позиция строки уходит на высоту самой
+         панели (замер 20.10: +337px, цель прокрутки становилась отрицательной
+         и текст намертво прилипал к верху панели). */
+      background:linear-gradient(180deg,rgba(0,0,0,.78),rgba(0,0,0,.95));
+      backdrop-filter:blur(20px); -webkit-backdrop-filter:blur(20px);
+      overflow-y:auto; overscroll-behavior:contain;
+      padding:16px 24px calc(24px + env(safe-area-inset-bottom, 0px)) !important;
+      z-index:2;
+      transition:transform .3s cubic-bezier(.22,1.18,.36,1);
+      transform:translateY(100%);
+    }
+    /* !important обязателен: в index.html у панели остались inline-стили
+       прошлой версии (агенту он запрещён), а inline перебивает правило без
+       него — панель не показывалась вовсе (замер 20.10). */
+    #fp-lyrics.open{ display:block !important; transform:translateY(0) !important }
+    /* Низ панели — на всю высоту вместе с home-зоной: полоса под текстом
+       остаётся живой (прокручивается), а не голым фоном плеера. */
+    @media (max-width: 699px){
+      #fp-lyrics{ padding-bottom:calc(30px + env(safe-area-inset-bottom, 0px)) !important }
+    }
     .fp-pill{
       display:inline-flex; align-items:center; gap:6px;
       padding:8px 14px; border-radius:22px;
@@ -2463,10 +2495,16 @@ body.guest-mode #guest-banner { display:flex; align-items:center; gap:10px; }
    Колонками, как в AIMP: номер, название, артист, время. Панель стоит НАД
    плеером и не перекрывает его управление — из неё нужно уметь поставить на
    паузу, не закрывая список. */
-#pp-queue{position:fixed;right:16px;bottom:96px;z-index:9520;
+#pp-queue{position:fixed;right:16px;bottom:96px;z-index:10310;
   width:min(600px,94vw);max-height:min(68vh,620px);display:flex;flex-direction:column;
   background:var(--surface);border:1px solid var(--border);border-radius:12px;
   box-shadow:0 14px 44px rgba(0,0,0,.5);font-family:var(--font);overflow:hidden}
+/* Орб голосового ассистента (#rip-voice-btn, z 10200) наезжал на открытые
+   оверлеи плеера (меню «⋯», трек-лист, развёрнутый плеер) — прячем его, пока
+   любой из них открыт. :has по классу/наличию узла — надёжно (iOS Safari). */
+body:has(#pp-queue) #rip-voice-btn,
+body:has(.pp-of-menu.open) #rip-voice-btn,
+body:has(#fullscreen-player.open) #rip-voice-btn{ display:none !important; }
 #pp-queue .pq-head{display:flex;align-items:center;justify-content:space-between;
   padding:9px 12px;border-bottom:1px solid var(--border);
   font-size:11px;letter-spacing:.5px;text-transform:uppercase;color:var(--muted)}
@@ -3444,6 +3482,10 @@ html[data-skin="oled"] .card-grid{
   html[data-skin="console"] .card-grid,
   html[data-skin="oled"] .card-grid{--card-min:160px}
 }
+/* Кнопка «Плеер-окно» (внешний плеер — отдельное OS-окно) не нужна на телефоне:
+   отдельного окна там нет (решение владельца 24.10.2026). Пункт меню «Панель»
+   и сам бар плеера остаются. */
+@media(max-width:699px){ #pp-ext-btn{ display:none !important; } }
 /* .rel-card skin overrides — moved to release_card.css (065) */
 html[data-skin="neon"] .block,
 html[data-skin="neon"] .qi{
@@ -3639,6 +3681,45 @@ html[data-skin="neon"] .block:hover{box-shadow:var(--k-glow)}
   .mobile-tabbar{height:calc(56px + env(safe-area-inset-bottom))!important}
   .view{bottom:calc(56px + env(safe-area-inset-bottom))!important}
   #preview-player{bottom:calc(56px + env(safe-area-inset-bottom))!important}
+
+  /* ── Развёрнутый плеер на телефоне (#pp-expanded) ──────────────────────────
+     togglePlayerExpanded() переносит #pp-expanded в <body>. Теперь он ЗАНИМАЕТ
+     100vh ПОЛНОСТЬЮ: track-list растягивается до самого низа, БЕЗ серой зоны.
+     Controls fixed at bottom только если track list короче экрана. Закрываемый
+     тап по #pp-backdrop в зазоре сверху. */
+  body.pp-side #pp-expanded{
+    position:fixed!important; left:0!important; right:0!important;
+    bottom:0!important; top:0!important;          /* ВЕСЬ экран от края до края */
+    width:100%!important; max-width:100vw!important; margin:0!important;
+    box-sizing:border-box!important;
+    height:100vh!important;                     /* Фикс: убрать max-height, чтобы было 100% */
+    padding:22px 18px calc(env(safe-area-inset-bottom,0px) + 22px)!important;
+    background:var(--player-bg)!important;
+    -webkit-backdrop-filter:blur(26px); backdrop-filter:blur(26px);
+    border:0!important; border-top:1px solid var(--border)!important;
+    border-radius:0!important;                  /* Убрать скругления — край до края */
+    overflow-y:auto!important; -webkit-overflow-scrolling:touch;
+    z-index:10200!important;                    /* над таб-баром (10100), под fullscreen (10300) */
+    box-shadow:0 18px 46px rgba(0,0,0,.5)!important;
+  }
+  /* Внутренний ряд → вертикальный стек: обложка крупно сверху, подписи и
+     контролы под ней (как в настоящем now-playing, а не сплющенный ряд). */
+  body.pp-side #pp-expanded > div:first-child{
+    flex-direction:column!important; align-items:center!important;
+    gap:16px!important; max-width:none!important; text-align:center;
+  }
+  body.pp-side #pp-art-big{ width:min(60vw,220px)!important; height:min(60vw,220px)!important; font-size:60px!important; }
+  body.pp-side #pp-expanded > div:first-child > div:last-child{ width:100%!important; }
+  body.pp-side #pp-title-big{ white-space:normal!important; font-size:20px!important; text-align:center; }
+  body.pp-side #pp-artist-big{ white-space:normal!important; text-align:center; }
+
+  /* Track list / chapters inside expanded panel: растягивается на всё свободное
+     место после обложки+контролов, скроллится внутри контейнера (#pp-expanded). */
+  body.pp-side #pp-chapters-wrap{
+    max-width:none!important; margin:0!important;
+    flex:1 1 auto; min-height:0; display:flex; flex-direction:column;
+  }
+  body.pp-side #pp-chapters{ max-height:none!important; flex:1 1 auto; }
 
   /* Уведомления: над таб-баром (и над плеером, когда он открыт), во всю ширину.
      z выше таб-бара (10100) — тост никогда не уходит под нижние панели. */

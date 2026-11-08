@@ -544,7 +544,38 @@ def ensure_run_session(config: dict | None = None) -> str:
     target = _slot_session_path(config)
     stored = session_refresh_token(target)
     if not stored:
-        return ""                                  # сессии нет — об этом скажет build_cmd
+        # TV-сессии в хранилище нет (стёрта/не создана), но у этой учётки/слота
+        # есть refresh-токен — поднимаем сессию из него, иначе OrpheusDL уходит в
+        # браузерный device-flow (link.tidal.com). Ровно эта поломка всплыла
+        # 08.11.2026 при ЖИВОМ пуле: токены целы, а сессию никто не материализует.
+        # Прайминг — ТОЛЬКО токеном той учётки, которой принадлежит целевой файл:
+        # слот пула (`_tidal_session_storage` задан) → его собственный
+        # `_tidal_refresh`; основной прогон → основной `tidal-refresh`. Смешивать
+        # нельзя — слот, поднятый основным токеном, это подмена учётки (ровно тот
+        # дефект, из-за которого слот хранил сессию владельца).
+        if config.get("_tidal_session_storage"):
+            seed = str(config.get("_tidal_refresh") or "").strip()
+        else:
+            seed = str(config.get("_tidal_refresh") or config.get("tidal-refresh") or "").strip()
+        if not seed:
+            return ""                              # совсем нет токена — скажет build_cmd
+        j0, why0, revoked0 = _refresh_sync(seed)
+        if not j0:
+            if revoked0:
+                raise ValueError(
+                    "TIDAL_SESSION_REVOKED: refresh-токен учётки отозван Tidal "
+                    f"({why0}) — нужен новый вход в Settings → Tidal.")
+            raise ValueError(
+                f"Tidal: токен-сервер не отвечает ({why0}) — это НЕ смерть учётки, "
+                "повтор загрузки через минуту обычно помогает.")
+        cc0 = (j0.get("user") or {}).get("countryCode", "")
+        rep = repair_session(target, seed, cc0)
+        if not rep.get("ok"):
+            raise ValueError(
+                "Tidal: не удалось записать сессию из refresh-токена "
+                f"({rep.get('why', 'неизвестно')}).")
+        return (f"сессия поднята из refresh-токена "
+                f"(country={cc0 or '?'}, clients={','.join(rep.get('clients', []))})")
     j, why, revoked = _refresh_sync(stored)
     if j:
         cc = _adopt_minted(target, stored, j)
@@ -707,11 +738,24 @@ def is_installed() -> bool:
 
 
 def is_authenticated(config: dict | None = None) -> bool:
-    p = _session_path()
-    try:
-        return p.exists() and p.stat().st_size > 10
-    except OSError:
-        return False
+    # Жива ли НАСТОЯЩАЯ tidal-TV-сессия, либо есть ли refresh-токен, из которого
+    # её можно поднять без браузера (основной tidal-refresh или слот пула).
+    # Проверять размер loginstorage.bin нельзя: он держит сессии ВСЕХ модулей
+    # OrpheusDL (beatport/spotify/jiosaavn), поэтому непустой файл БЕЗ
+    # tidal-сессии давал ложное «да» — после чего OrpheusDL уходил в браузерный
+    # device-flow (link.tidal.com). Ровно эта дыра всплыла 08.11.2026 при живом
+    # пуле, когда общий файл был стёрт, а затем воссоздан без tidal-сессии.
+    if _read_tv_session():
+        return True
+    config = config or {}
+    if str(config.get("_tidal_refresh") or config.get("tidal-refresh") or "").strip():
+        return True
+    pool = config.get("tidal-accounts")
+    if isinstance(pool, list):
+        for a in pool:
+            if isinstance(a, dict) and str(a.get("refresh") or a.get("tidal-refresh") or "").strip():
+                return True
+    return False
 
 
 def _update_orpheus_settings(quality: str, save_path: str, config: dict, atmos: bool = False) -> None:

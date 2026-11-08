@@ -15,343 +15,31 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-# Errors that are not worth retrying (auth, subscription, missing binary, etc.)
-_RE_NO_RETRY = _re.compile(
-    # Поломка ОКРУЖЕНИЯ, а не сети. 22.08.2026: у человека после переустановки
-    # зависимостей `import pywidevine` падал с `subcon should be a Construct
-    # field`, и Ripster повторил это ТРИЖДЫ — 45 с, потом 120 с ожидания на
-    # ошибку, которая детерминирована и от повтора измениться не может.
-    # Повтор здесь не осторожность, а трата времени человека и маскировка
-    # причины: в консоли три одинаковых трейсбека вместо одного диагноза.
-    r'subcon should be a Construct field|ModuleNotFoundError|'
-    r'ImportError:|No module named|DLL load failed|'
-    r'auth.*fail|invalid.*token|token.*invalid|invalid.*arl|arl.*invalid|'
-    r'unauthorized|not\s+logged|login\s+failed|AuthenticationError|'
-    r'бесплатный\s+аккаунт|free\s+account|IneligibleError|subscription|'
-    r'Не\s+найден\s+исполняемый|binary\s+not\s+found|No\s+such\s+file|'
-    r'токен\s+недействителен|wrapper\s+not\s+responding|ORPHEUS_NOT_AUTHED|'
-    r'-1002|KeyError.*AUDIO-SESSION|codec\s+not\s+found|cookies|'
-    r'\bForbidden\b|запрос\s+отклонён|токен\s+истёк|'
-    # Qobuz "0 tracks" is a permanent no-account / bad-link condition (downloads
-    # need the user's own paid Qobuz login) — retrying it just spins the task for
-    # ~28 min and the tile looks stuck. Fail fast with the clear message instead.
-    r'Qobuz:\s*0\s+треков|'
-    # Qobuz precise diagnostics (geo/licensing lock, wrong custom app_id/secret,
-    # missing creds) are ALL permanent until the user changes something — retrying
-    # just spins the tile. Match their distinctive wording from engines/qobuz.py.
-    r'гео-?/?лицензионное\s+ограничение|app_id/secret\s+не\s+подошли|'
-    r'не\s+заданы\s+данные\s+входа|'
-    # Deezer ARL missing/expired (engines/deezer.py) — permanent until ARL updated.
-    r'ARL\s+не\s+задан|'
-    # SoundCloud engine not installed / no Node (engines/soundcloud.py) — permanent.
-    r'движок\s+не\s+установлен|'
-    # Apple: витрина не отдала по ссылке ни одного трека (engines/zhaarey.py).
-    # Повтор шлёт ТОТ ЖЕ пустой запрос — три прогона вместо одной честной строки.
-    r'в\s+каталоге\s+ничего\s+нет|'
-    # Beatport territory restriction is permanent for this account/region.
-    # Гео-формулировки остальных витрин — тоже постоянные для этой учётки:
-    # Tidal/Deezer «not available in your region/country», Qobuz «not streamable
-    # in your territory», русский вердикт Deezer «закрыт для страны аккаунта».
-    # 24.09.2026: без этих строк постоянный отказ молча крутили три автоповтора,
-    # а фоллбэк заперт условием `_no_retry or _engine_aborted` — без совпадения
-    # он не запускался вовсе.
-    r'Territory\s+Restricted|недоступен\w*\s+в\s+регионе|region\s+locked|'
-    r'not\s+available\s+in\s+your\s+(?:country|region)|'
-    r'not\s+streamable\s+in\s+your\s+territory|'
-    r'закрыт\w*\s+для\s+страны|'
-    # Отказ по правам аккаунта (Beatport/Tidal: «You do not have permission»)
-    # постоянен до смены учётки или тарифа. 09.08.2026 отсечка честно обрывала
-    # прогон на 10-м отказе — но раннер повторял задачу ТРИЖДЫ, и вместо одной
-    # понятной ошибки человек получал три подряд. Повтор нужен для случайных
-    # сбоев, а не для «этому аккаунту сюда нельзя».
-    #
-    # ⚠️ Проверяется против `msg = result.error`, а НЕ против лога движка. Первая
-    # редакция этой строки (09.08.2026, тот же день) ловила только `do not have
-    # permission` (сырой ответ Beatport, остаётся в log_text) и `отказал в правах`
-    # (текст abort_reason, уходит отдельной строкой в консоль) — до `msg` не
-    # доходит ни одно: engines/orpheus_beatport.py:362 переводит 403 в «аккаунту
-    # НЕ ХВАТАЕТ ПРАВ на скачивание». Детектор стоял в коде и не сработал бы ни
-    # разу. Тот же класс, что и мёртвая отсечка враппера 08.08. Якорь — по строке,
-    # которая реально попадает в проверку.
-    r'do\s+not\s+have\s+permission|отказал\s+в\s+правах|не\s+хватает\s+прав|'
-    # Apple: каталог не отдал альбом (нет в этом магазине). Ответ детерминированный
-    # — 08.08.2026 он повторялся ТРИЖДЫ с паузами 15/45/120с, и гость три с
-    # половиной минуты ждал ровно того же «нет». Повтор осмыслен для временных
-    # отказов, а не для «в этом магазине такого релиза не существует».
-    r'каталог\s+не\s+отдал\s+этот\s+релиз|Failed\s+to\s+(get\s+album\s+response|rip\s+album)|'
-    # Мёртвая сессия Tidal. Повторять её бессмысленно ПО ОПРЕДЕЛЕНИЮ: пока человек
-    # не переавторизуется, все три попытки дадут ровно то же. 15.08.2026 альбом на
-    # 33 трека оборвался на 17-м, и задача ушла на три круга по 15/45/120 с.
-    # Якорь — по строкам, которые реально попадают в `msg` (это `result.error`, а
-    # не лог движка): их порождает `engines/tidal.py`.
-    r'сесси\w*\s+(истекла|оборвалась|недействительн)|переавторизуйся|'
-    # Тип ссылки, которого движок не умеет (Tidal video/mix → OrpheusDL печатает
-    # «Unsupported URL» и выходит). Детерминировано по определению: пока ссылка та
-    # же, все три попытки дадут ровно то же. 07.09.2026 ссылка на клип прокрутила
-    # четыре захода за три минуты. Якорь — по строке, которая реально попадает в
-    # `msg` (это `result.error`), её порождает `engines/tidal.py`.
-    r'не\s+поддерживается\s+движком|Unsupported\s+URL|'
-    # Spotify: вход исправен, но треки этой учётке не отдают (регион/лицензия).
-    # 13.09.2026 караоке-альбом на 20 треков прошёл три авто-повтора по 15/45/120 с
-    # — 12 минут и 240 строк ошибок ради того же «недоступно». Сообщение само
-    # говорит «перелогин не поможет»; якорь — по строке `result.error` из
-    # engines/orpheus_spotify.py.
-    r'недоступно\s+для\s+этой\s+учётной\s+записи|'
-    # JioSaavn: релиз по ссылке пуст (удалён/битая ссылка) — детерминировано;
-    # якорь по строке result.error из engines/orpheus_jiosaavn.py. Гео-блок
-    # JioSaavn ловится выше по «недоступен в регионе».
-    r'JioSaavn:\s+релиз\s+не\s+найден|'
-    # Deezer: релиза нет в запрошенном качестве (24.09.2026, «Nightplay» гостя:
-    # deemix на каждый трек «no FLAC here»). Повтор того же качества — верный
-    # повтор: лечит не кружение, а запасной путь (другая витрина → ступень
-    # качества). Без этой строки задача крутила 15/45/120 с и упиралась в
-    # терминал, где фоллбэк заперт условием `_no_retry or _engine_aborted` —
-    # ровно то молчание, из-за которого гость получил ошибку.
-    # Якорь — по фразе engines/deezer.py, реально попадающей в `msg`.
-    # 02.10.2026 (задача 104): Beatport «Requested quality is not available» —
-    # та же природа (качество/тариф), детерминированный отказ. Английская фраза
-    # — сырой ответ API, может просочиться в msg через OrpheusDL Beatport.
-    r'недоступен\w*\s+в\s+выбранном\s+качестве|'
-    r'Requested quality is not available|'
-    # «Контент удалён / ссылка фантомная» — это ПОЛОЖИТЕЛЬНО опознанный `gone`
-    # из engines/errors.py (not found / 404 / removed / deleted / does not exist),
-    # а не общий catch-all: релиза по ссылке больше нет, и три повтора по
-    # 15/45/120 с дадут ровно то же «нет». 18.10.2026 так крутился Qobuz-фантом
-    # (3/3 вхолостую). Якорь по стабильной фразе result.error. NB: катч-олл
-    # orpheus_spotify «ни один трек не сохранён (релиз мог быть снят)» сюда НЕ
-    # берём — он неоднозначен (rc=0, пусто), и повтор там осмыслен как последняя
-    # попытка.
-    r'ссылка\s+фантомная|контент\s+удалён\s+из\s+сервиса|'
-    # Beatport: у аккаунта нет активной подписки. Английское `subscription` выше
-    # русский вердикт движка не ловит — 14.10.2026 сводка насчитала два прогона
-    # по 15/45/120 с ради того же «Продли подписку». Якорь по строке result.error.
-    r'нет\s+активной\s+подписки',
-    _re.I,
-)
-_MAX_AUTO_RETRIES = 3
-_RETRY_BACKOFF    = [15, 45, 120]   # seconds before each retry attempt
-
-# Transient public-wrapper conditions (wm.wol.moe overloaded / not-ready / no
-# device for region / unreachable / 0 tracks). These are NOT real failures —
-# the wrapper is just busy — so they get many more patient retries (capped at
-# 120s spacing → no hammering), instead of giving up after 3. This is the fix
-# for "downloads silently fail during a wrapper overload window" (and the guest
-# 'directory error' that followed an empty download). A genuine no-lossless
-# asset is matched by _RE_NO_RETRY-style messages and is NOT patient-retried.
-_RE_PATIENT = _re.compile(
-    # NOTE: do NOT match a bare "0 треков" here — that also matches Qobuz's
-    # no-account failure, which is permanent and must NOT be patient-retried (it
-    # spun the tile for ~28 min). The wrapper "0 треков" cases still match via
-    # wm.wol.moe / "не вернул device" / ready=false below.
-    r'wm\.wol\.moe|wrapper-manager unreachable|ready=false|не\s+ready|'
-    r'не\s+вернул device|wrapper\s+не\s+ready|no\s+device',
-    _re.I,
-)
-_MAX_PATIENT_RETRIES = 15   # ~28 min of patient retrying through an overload blip
-
-# Public wrapper is DEAD/UNREACHABLE (not merely busy): wm.wol.moe not resolving/
-# refusing/timing out its manager API. Retrying a server that is DOWN is pure waste
-# — it just makes the tile "hang" for many minutes while the user keeps re-queuing
-# the same release. Fail FAST (one honest retry) with a clear message that names the
-# real cause (public server down → use local ALAC / try later), so the owner does
-# NOT keep pulling the same Hi-Res release. Checked BEFORE _RE_DECRYPT_DOWN /
-# _RE_PATIENT (all three can mention wm.wol.moe).
-# 08.08.2026: этот список НЕ ловил самую частую форму отказа. Публичный враппер
-# чаще всего не «недоступен», а отвечает штатно и говорит, что живых инстансов у
-# него нет: `WrapperManagerException: no healthy and ready instances`. Ни одного
-# ключа отсюда в такой строке нет, поэтому быстрый отказ не срабатывал ни разу —
-# 08.08 в 18:25 один альбом молотил 24 минуты (76 треков × 8 попыток tenacity),
-# дав 830 ERROR-строк и ноль файлов. Ловим и эту форму.
-_RE_WRAPPER_DEAD = _re.compile(
-    r'wrapper-manager unreachable|Wrapper-manager\s+недоступен|Deadline\s+Exceeded|'
-    r'getaddrinfo|Name or service not known|Connection refused|'
-    r'connection refused|Max retries exceeded|Failed to establish a new connection|'
-    r'ConnectError|ConnectTimeout|11001|'
-    r'WrapperManagerException|no healthy and ready',
-    _re.I,
-)
-_MAX_DEAD_RETRIES = 1   # one quick re-check, then stop with clear guidance
-
-# Decrypt gRPC CORE down on the public wrapper (decrypt_init AioRpcError /
-# StatusCode.UNAVAILABLE / "DECRYPT STREAM DOWN"). Движок `amd` выпилена, но
-# эти строки живые: публичный враппер отвечает штатно и пересылает текст своей
-# серверной ошибки через `res.error = f"Публичный wrapper: {st['msg']}"`
-# (engines/wrapper_lite.py), а healthcheck следит за "decrypt stream" именно
-# на этом пути. Это НЕ «враппер занят» — декрипт-ядро перегружено/мертво и за
-# полчаса молотья не healed (наблюдено: 15×120s = 35 мин, всё UNAVAILABLE).
-# Несколько честных попыток — и стоп с ясной подсказкой (локальный docker-враппер
-# / позже / не Hi-Res). Проверяется ДО _RE_PATIENT: строка декрипта содержит
-# "wm.wol.moe", что иначе выдало бы 15 повторов (кросс-ревью 25.09, medium).
-_RE_DECRYPT_DOWN = _re.compile(
-    r'DECRYPT\s+STREAM\s+DOWN|AMD_WRAPPER_DECRYPT_ERROR|ошибку\s+декрипт|'
-    r'decrypt_init|AioRpcError|decrypt.*UNAVAILABLE|внутренн.*ошибку\s+декрипт',
-    _re.I,
-)
-_MAX_DECRYPT_RETRIES = 2   # ~3 min, then stop — decrypt core won't self-heal now
-
-# Apple: «каталог не отдал альбом» — НЕ один диагноз, а целое семейство, и
-# правило «не повторять» верно лишь для ОДНОГО его члена. Строка в _RE_NO_RETRY
-# (`Failed to rip album`) добавлена 08.08.2026 по делу: релиза нет в этом
-# магазине — ответ детерминированный, три повтора по 15/45/120 с дают то же
-# «нет». Но шаблон ловит ВСЁ семейство, не глядя на причину в хвосте, а Apple
-# дописывает туда и заведомо ВРЕМЕННЫЕ отказы:
-#     Failed to rip album: error getting album response: 429 Too Many Requests
-#     Failed to rip album: error getting album response: Get "https://amp-api…" dial tcp …
-# Оба уходили в «постоянные»: ноль повторов, мгновенный отказ — и очередь тут же
-# бралась за следующий трек, попадая в тот же лимит. 05.09.2026 15:01:34–15:02:00
-# так сгорел ОДИН альбом, разложенный на треки: 13 задач за 26 секунд, все 429,
-# ноль файлов. Повторов не было вовсе — не «мало», а ни одного, и пауз тоже, так
-# что мы сами продлевали себе лимит. 04.09 20:50 тем же путём умер сетевой
-# таймаут, и владельцу пришлось ставить альбом заново руками.
-# Поэтому: временный хвост ВОЗВРАЩАЕТ право на обычный повтор с паузой. 404 и
-# ответ без статуса («нет в этом магазине») остаются постоянными, как и были.
-_RE_APPLE_CATALOG = _re.compile(r'(get|rip)\s+album(\s+response)?', _re.I)
-_RE_APPLE_CATALOG_TRANSIENT = _re.compile(
-    # \b429\b, а не голое 429: в сообщении лежит URL с id альбома/трека, и
-    # подстрока «429» встречается внутри длинного числа.
-    r'\b429\b|Too\s+Many\s+Requests|Service\s+Unavailable|Bad\s+Gateway|'
-    r'Gateway\s+Time-?out|dial\s+tcp|i/o\s+timeout|Client\.Timeout|'
-    r'context\s+deadline\s+exceeded|TLS\s+handshake|connection\s+reset|'
-    r'unexpected\s+EOF|no\s+such\s+host',
-    _re.I,
+# Error/retry classification lives in runner_classify.py (2026-10-24 refactor).
+# Re-imported here so every existing `ripster.runner.X` reference keeps resolving.
+from ripster.runner_classify import (  # noqa: F401
+    _RE_NO_RETRY, _MAX_AUTO_RETRIES, _RETRY_BACKOFF,
+    _RE_PATIENT, _MAX_PATIENT_RETRIES,
+    _RE_WRAPPER_DEAD, _MAX_DEAD_RETRIES,
+    _RE_DECRYPT_DOWN, _MAX_DECRYPT_RETRIES,
+    _RE_APPLE_CATALOG, _RE_APPLE_CATALOG_TRANSIENT, _apple_catalog_transient,
+    _PARTIAL_REASON_PATTERNS, _classify_partial_reason, _disk_completeness,
 )
 
+# Multi-disc → per-disc subfolder organisation lives in runner_discs.py
+# (2026-10-24 refactor). Re-imported so every `ripster.runner.X` reference resolves.
+from ripster.runner_discs import (  # noqa: F401
+    _DISC_AUDIO_EXTS, _RE_DISC_PREFIX, _disc_number, _organize_discs,
+)
 
-def _apple_catalog_transient(msg: str) -> bool:
-    """Apple didn't hand over the album for a reason that CAN change by itself.
-
-    Narrow on purpose: only lifts the no-retry verdict for the Apple catalog
-    family, and only when the tail names a rate-limit or a network fault. A 404
-    or a bare "error getting album response" stays permanent.
-    """
-    return bool(_RE_APPLE_CATALOG.search(msg)
-                and _RE_APPLE_CATALOG_TRANSIENT.search(msg))
-
-
-# ── Partial-download reason classifier (issue #5) ───────────────────────────────
-# When a release comes back short, name WHY in one canonical token so the bot
-# card / web history can show it ("3/5 — region-locked") instead of a vague
-# "some tracks missing". Ordered most-specific → generic; first match wins.
-_PARTIAL_REASON_PATTERNS = [
-    # Сломано ОКРУЖЕНИЕ. Стоит ПЕРВЫМ намеренно: трейсбек про construct/pywidevine
-    # не содержит ни одного слова из паттернов ниже и доезжал до финального
-    # `return "region" if permanent else "postprocess"` — человеку сообщали
-    # «сбой постобработки, повтори», хотя чинить надо pip. 22.08.2026.
-    ("deps",       _re.compile(r"subcon should be a Construct field|"
-                               r"ModuleNotFoundError|No module named|"
-                               r"ImportError:|DLL load failed", _re.I)),
-    ("decryption", _re.compile(r"Decryption is not available|AAC.*wrapper|"
-                               r"-1002|AUDIO-SESSION-KEY", _re.I)),
-    # Отказ ПО ПРАВАМ аккаунта — не гео-лок. Стоит ДО "region" намеренно:
-    # 403-на-потоке Beatport («аккаунту не хватает прав») не совпадает ни с одним
-    # паттерном ниже, доезжал до финального `return "region" if permanent else ...`
-    # — и человек читал «недоступно в регионе» там, где регион ни при чём, и шёл
-    # искать прокси, который прав не добавляет. 14.08.2026: два таких прогона.
-    # «Учётка без подписки» — это тоже отказ ПО ПРАВАМ, и он самый выгодный для
-    # перебора: у владельца три токена Qobuz, и платная подписка есть не у всех.
-    # Раньше такая задача падала на первой же бесплатной учётке, ни разу не
-    # спросив остальные.
-    ("entitlement", _re.compile(r"не\s+хватает\s+прав|do\s+not\s+have\s+permission|"
-                                r"отказал\s+в\s+правах|not\s+entitled|entitlement|"
-                                r"бесплатн\w+\s+аккаунт|нужна\s+(своя\s+)?платная\s+подписка|"
-                                r"нужна\s+подписка\s+Plus", _re.I)),
-    # Сессия сервиса умерла ПОСРЕДИ релиза. Отдельный токен нужен потому, что без
-    # него такой недобор доезжал до финального фоллбэка и получал `postprocess` —
-    # «сбой постобработки, повтори, доберётся». Человеку говорили «повтори» там,
-    # где без переавторизации повтор даст ровно то же. Близнец дефекта 14.08, где
-    # отказ по правам показывался как гео-лок. Стоит ДО "region": строка про
-    # сессию не содержит слова «регион», но зато `unauthorized` из сырого лога
-    # ниже по списку совпало бы с чем угодно.
-    # 04.09.2026: паттерн ловил ровно ОДНУ формулировку из шести. `session` завели
-    # 21.08 специально, чтобы мёртвая учётка уводила задачу на следующую
-    # (ripster/account_fallback.py), но выдавали его только Tidal-строки. Мёртвый
-    # Deezer-ARL, мёртвый токен Qobuz, Yandex и Amazon доезжали до финального
-    # `postprocess` — а `postprocess` не в таблице перебора, значит перебор не
-    # начинался вообще, и пулы из 2 ARL и 3 токенов Qobuz лежали мёртвым грузом
-    # ровно так же, как до правки 21.08. Слово «протух» по всем движкам
-    # встречается ТОЛЬКО про учётные данные, поэтому берём его целиком.
-    ("session",    _re.compile(r"сесси\w*\s+(истекла|оборвалась|недействительн)|"
-                               r"переавторизуйся|TidalAuthError|TIDAL_NOT_AUTHED|"
-                               r"token\s+has\s+expired|протух|"
-                               r"токен\s+недействител\w*|неверный\s+ARL|"
-                               r"ARL\s+не\s+задан",
-                               _re.I)),
-    # Русские вердикты движков (Deezer 19.09.2026: «закрыт для страны аккаунта … гео-блок»)
-    # и фраза deemix «can't stream the track from your current country» раньше сюда не
-    # попадали → причина уходила в no-flac/postprocess, и пул НЕ пробовал учётку из
-    # другой страны. Только точные формулировки: голое «регион» встречается в логах
-    # Apple про витрины и дало бы ложный region.
-    ("region",     _re.compile(r"not available in your country|region|"
-                               r"unavailable in|geo|Territory\s+Restricted|"
-                               r"from your current country|гео-?блок|"
-                               r"not streamable|territor|недоступн\w*\s+в\s+регионе|"
-                               r"закрыт\w*\s+для\s+страны", _re.I)),
-    # 24.09.2026: «no-flac» рождался только из АНГЛИЙСКОЙ строки deemix, а до
-    # классификатора доезжает `msg` — уже переводной вердикт движка
-    # («трек недоступен в выбранном качестве», engines/deezer.py). Без русских
-    # якорей причина уходила в `postprocess`: ни перебора учёток, ни запасного
-    # пути — ровно молчание фоллбэка на «Nightplay».
-    ("no-flac",    _re.compile(r"desired bitrate|no\s+FLAC|not.*available.*bitrate|"
-                               r"недоступен\w*\s+в\s+выбранном\s+качестве|нет\s+FLAC",
-                               _re.I)),
-    ("removed",    _re.compile(r"Resource not found|no longer available|"
-                               r"removed|gone|404", _re.I)),
-    ("unavailable",_re.compile(r"Unavailable|Failed to dl", _re.I)),
-]
-
-
-def _classify_partial_reason(log_text: str, permanent: bool) -> str:
-    """Return a short canonical reason token for a partial download.
-
-    Tokens: deps | decryption | entitlement | session | region | no-flac | removed |
-    unavailable | postprocess.
-
-    Three of them (entitlement, region, session) also decide whether the task gets
-    retried on the NEXT account of the same service — see
-    ripster/account_fallback.RETRY_WITH_NEXT_ACCOUNT. A wording that fails to match
-    here doesn't just show the wrong message: it silently disables the whole
-    account pool for that failure.
-    `permanent` is the runner's existing region/decryption signal — when nothing
-    more specific matches we fall back to it so a known-permanent shortfall never
-    reads as a transient post-processing glitch."""
-    txt = log_text or ""
-    for token, pat in _PARTIAL_REASON_PATTERNS:
-        if pat.search(txt):
-            return token
-    return "region" if permanent else "postprocess"
-
-
-def _disk_completeness(task: dict, fresh_files: list) -> bool:
-    """True when the fresh files on disk cover the release's expected track count.
-
-    Salvage paths find audio files after a non-zero exit. If the count matches
-    the catalog (not the engine's inflated/deflated metadata), the release IS
-    complete — a non-zero rc from post-processing (qobuz-retag, cover art) must
-    NOT flag a bogus "partial". Comparison uses the same sources as the
-    shortfall detector (trackCount / totalTracks / meta.tracks / "have N/M").
-    Tracks the catalog marks streamable:false are excluded from the expected
-    count when the engine reports them (Qobuz album/get).
-    """
-    n_files = len(fresh_files)
-    if n_files == 0:
-        return False
-    meta = task.get("meta") or {}
-    mt = meta.get("tracks")
-    if isinstance(mt, list):
-        mt = len(mt)
-    if not mt and isinstance(task.get("tracks"), list):
-        mt = len(task["tracks"])
-    try:
-        expected = int(meta.get("trackCount") or meta.get("totalTracks") or mt or 0)
-    except (TypeError, ValueError):
-        expected = 0
-    log_text = "\n".join(task.get("log") or [])
-    m_have = _re.search(r"\bhave\s+(\d+)\s*/\s*(\d+)\b", log_text)
-    if m_have:
-        expected = int(m_have.group(2))
-    if expected <= 0:
-        return False
-    return n_files >= expected
+# Post-download transcode (ffmpeg re-encode to a uniform format) lives in
+# runner_transcode.py (2026-10-24 refactor). It reads _config + _probe_acodec
+# late-bound through this module, so install()'s config and test monkeypatches on
+# runner.* still apply. Re-imported so every `ripster.runner.X` reference resolves.
+from ripster.runner_transcode import (  # noqa: F401
+    _TRANSCODE_SRC_EXTS, _TRANSCODE_TARGETS, _ffprobe_for, _probe_acodec,
+    _transcode_dir, _transcode_dir_to_mp3,
+)
 
 
 def _preorder_of(task: dict) -> "dict | None":
@@ -811,197 +499,6 @@ _RE_GAMDL_MANIFEST_ERR = _re.compile(
 
 
 # ── History ──────────────────────────────────────────────────────────────────
-
-# Audio files eligible for post-download transcode (any of these → the target).
-_TRANSCODE_SRC_EXTS = {".flac", ".m4a", ".alac", ".wav", ".aac", ".aiff",
-                       ".mp3", ".ogg", ".opus"}
-
-# target → (output extension, ffmpeg audio-codec name, encode args)
-_TRANSCODE_TARGETS = {
-    "mp3":  (".mp3",  "mp3",  ["-map_metadata", "0", "-id3v2_version", "3",
-                               "-codec:a", "libmp3lame", "-b:a", "320k"]),
-    "flac": (".flac", "flac", ["-map", "0:a", "-map", "0:v?", "-map_metadata", "0",
-                               "-c:v", "copy", "-codec:a", "flac",
-                               "-compression_level", "8"]),
-    "alac": (".m4a",  "alac", ["-map", "0:a", "-map", "0:v?", "-map_metadata", "0",
-                               "-c:v", "copy", "-codec:a", "alac"]),
-}
-
-
-def _ffprobe_for(ffmpeg_path: str) -> str:
-    """Derive the ffprobe path that sits next to the configured ffmpeg binary."""
-    import re as _re
-    return _re.sub(r"ffmpeg(\.exe)?$", lambda m: "ffprobe" + (m.group(1) or ""),
-                   ffmpeg_path) if ffmpeg_path else "ffprobe"
-
-
-def _probe_acodec(ffprobe: str, f) -> str:
-    """Return the first audio stream's codec_name (lower), or '' on any failure."""
-    import subprocess as _sp
-    try:
-        cp = _sp.run([ffprobe, "-v", "error", "-select_streams", "a:0",
-                      "-show_entries", "stream=codec_name", "-of",
-                      "default=nw=1:nk=1", str(f)],
-                     capture_output=True, timeout=30,
-                     creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0))
-        return (cp.stdout or b"").decode("utf-8", "ignore").strip().lower()
-    except Exception:
-        return ""
-
-
-def _transcode_dir(save_dir: str, target: str = "mp3") -> int:
-    """Optional, service-agnostic: re-encode every downloaded audio file in
-    `save_dir` to a single uniform `target` format ("mp3" 320 / "flac" / "alac")
-    via ffmpeg (metadata + cover carried over). Controlled by Settings key
-    `transcode-format`. Files already in the target codec are skipped. Returns the
-    count converted. Blocking — call via asyncio.to_thread. Originals removed
-    unless `transcode-keep-original`."""
-    import subprocess as _sp
-    import os as _os
-    from pathlib import Path as _P
-    target = (target or "mp3").lower()
-    if target not in _TRANSCODE_TARGETS:
-        return 0
-    out_ext, codec, enc = _TRANSCODE_TARGETS[target]
-    ff = (_config.get("gamdl-ffmpeg-path") or "ffmpeg").strip() or "ffmpeg"
-    fp = _ffprobe_for(ff)
-    keep = bool(_config.get("transcode-keep-original"))
-    n = 0
-    try:
-        for f in _P(save_dir).rglob("*"):
-            if not f.is_file() or f.suffix.lower() not in _TRANSCODE_SRC_EXTS:
-                continue
-            # Lossy → FLAC/ALAC — это ФАЛЬШИВЫЙ lossless: те же потери в большом
-            # контейнере, который выдаёт себя за оригинал. А при выключенном
-            # transcode-keep-original исходник ещё и удалялся. Такие файлы
-            # оставляем как есть и честно пишем почему. 19.09.2026.
-            if codec in ("flac", "alac"):
-                _sfx = f.suffix.lower()
-                if (_sfx in (".mp3", ".ogg", ".opus", ".aac")
-                        or (_sfx == ".m4a" and _probe_acodec(fp, f) == "aac")):
-                    print(f"[transcode] пропуск {f.name}: источник с потерями — "
-                          f"в {target} получился бы фальшивый lossless", flush=True)
-                    continue
-            # Already in the target codec? Extension is decisive except for .m4a,
-            # which may hold either AAC or ALAC — probe to tell them apart.
-            if f.suffix.lower() == out_ext:
-                if out_ext != ".m4a" or _probe_acodec(fp, f) == codec:
-                    continue
-            out_final = f.with_suffix(out_ext)
-            # Encode to a temp file first, then atomically move into place. This
-            # also handles the ALAC-from-AAC case where source and output share
-            # the .m4a extension (out_final == f) by overwriting in one step.
-            tmp = f.with_name(f".__tc__{f.stem}{out_ext}")
-            try:
-                cp = _sp.run([ff, "-y", "-i", str(f), *enc, str(tmp)],
-                             capture_output=True, timeout=600,
-                             creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0))
-                if cp.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
-                    _os.replace(str(tmp), str(out_final))   # atomic; may overwrite f
-                    n += 1
-                    if out_final != f and not keep:
-                        try: f.unlink()
-                        except Exception: pass
-                else:
-                    try: tmp.unlink()
-                    except Exception: pass
-                    print(f"[transcode] ffmpeg failed for {f.name}: "
-                          f"{(cp.stderr or b'')[-200:]!r}", flush=True)
-            except Exception as e:
-                try: tmp.unlink()
-                except Exception: pass
-                print(f"[transcode] {f.name}: {type(e).__name__}: {e}", flush=True)
-    except Exception as e:
-        print(f"[transcode] scan error: {e}", flush=True)
-    return n
-
-
-def _transcode_dir_to_mp3(save_dir: str, bitrate: str = "320k") -> int:
-    """Backward-compat shim — see `_transcode_dir`."""
-    return _transcode_dir(save_dir, "mp3")
-
-
-# ── Multi-disc → per-disc subfolders (universal, all services) ────────────────
-_DISC_AUDIO_EXTS = {".m4a", ".mp3", ".flac", ".ogg", ".opus", ".aac", ".wav", ".aiff", ".alac"}
-_RE_DISC_PREFIX  = _re.compile(r"^(\d+)-\d+")   # AMD-именование треков "1-01 Title"
-
-
-def _disc_number(f: "Path") -> int:
-    """Best-effort disc number for a track: tag first (mutagen, format-agnostic
-    via easy=True → 'discnumber' like '1' / '1/2'), then the AMD-style filename prefix
-    'N-NN', else disc 1."""
-    try:
-        from mutagen import File as _MF
-        mf = _MF(str(f), easy=True)
-        if mf is not None:
-            dn = mf.get("discnumber") or mf.get("disc")
-            if dn:
-                s = str(dn[0] if isinstance(dn, (list, tuple)) else dn)
-                m = _re.match(r"\s*(\d+)", s)
-                if m:
-                    return int(m.group(1))
-    except Exception:
-        pass
-    m = _RE_DISC_PREFIX.match(f.name)
-    return int(m.group(1)) if m else 1
-
-
-def _organize_discs(save_dir: str) -> int:
-    """If a release spans multiple discs, move each track into a `CD N/` subfolder
-    — universally, for every service. Reads the disc number from tags (or the AMD-style
-    'N-NN' filename prefix). Operates ONLY on audio sitting directly in the album
-    root: if an engine (deemix/streamrip) already split into CD/Disc subfolders,
-    the root has no loose audio → this is a no-op (no double-nesting). A matching
-    `.lrc` follows its track; cover/.cue stay at the album root. Returns moved
-    count. Blocking — call via asyncio.to_thread."""
-    try:
-        root = Path(save_dir)
-        if not root.is_dir():
-            return 0
-        files = [f for f in root.iterdir()
-                 if f.is_file() and f.suffix.lower() in _DISC_AUDIO_EXTS]
-        if len(files) < 2:
-            return 0
-        discs = {f: _disc_number(f) for f in files}
-        distinct = sorted(set(discs.values()))
-        # Genuinely multi-disc only: ≥2 distinct disc numbers present.
-        if len(distinct) < 2:
-            return 0
-        moved = 0
-        for f, dn in discs.items():
-            sub = root / f"CD {dn}"
-            try:
-                sub.mkdir(parents=True, exist_ok=True)
-                target = sub / f.name
-                if target.resolve() == f.resolve():
-                    continue
-                if target.exists():
-                    # A CD-folder copy is already there (left by an earlier run /
-                    # the engine's own disc split). Don't strand a duplicate in the
-                    # album root: drop the loose root copy when it's identical
-                    # (same size); otherwise leave it untouched to be safe.
-                    try:
-                        if target.stat().st_size == f.stat().st_size:
-                            f.unlink()
-                            moved += 1
-                    except Exception:
-                        pass
-                    continue
-                f.rename(target)
-                moved += 1
-                # carry the sidecar lyrics file with its track
-                lrc = f.with_suffix(".lrc")
-                if lrc.is_file():
-                    try:
-                        lrc.rename(sub / lrc.name)
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-        return moved
-    except Exception as e:
-        print(f"[discs] organize error: {e}", flush=True)
-        return 0
 
 
 async def _maybe_auto_mix(task: dict, tid: str) -> None:
@@ -3069,14 +2566,19 @@ async def _run_engine_task(task: dict, engine_name: str, url: str, quality: str)
         # значения, поведение прежнее. (Обход владельческих ПУЛОВ в guest-режиме —
         # отдельный следующий шаг; здесь покрыт основной одно-аккаунтный путь.)
         _sid = task.get("session_id", "")
+        _guest_own_keys: set = set()
         if _sid:
             try:
                 from ripster.guest_manager import get_manager as _get_gm
-                for _k, _v in (_get_gm().get_effective_tokens(_sid, _config) or {}).items():
+                _gm_eff = _get_gm()
+                for _k, _v in (_gm_eff.get_effective_tokens(_sid, _config) or {}).items():
                     if isinstance(_v, str) and _v.strip():
                         _cfg_view[_k] = _v
+                # ключи, где гость принёс СВОЙ credential → ниже пропустим
+                # владельческий пул для них, чтобы качать на учётке гостя.
+                _guest_own_keys = _gm_eff.get_guest_overridden_keys(_sid)
             except Exception:
-                pass
+                _guest_own_keys = set()
         _base = task.get("_base_save_path")
         if _base:
             _cfg_view["save-path"] = _base
@@ -3157,7 +2659,8 @@ async def _run_engine_task(task: dict, engine_name: str, url: str, quality: str)
             try:
                 from ripster import deezer_pool as _dzp
                 _dz_pool = _dzp.get_pool(_config)
-                if _dz_pool is not None:
+                # гость со СВОИМ deezer-arl → мимо владельческого пула (качаем на нём)
+                if _dz_pool is not None and "deezer-arl" not in _guest_own_keys:
                     from ripster import account_fallback as _afb
                     _dz_acq = await asyncio.to_thread(
                         _dz_pool.acquire, tuple(_afb.tried_slots(task, "deezer")))
@@ -3282,6 +2785,10 @@ async def _run_engine_task(task: dict, engine_name: str, url: str, quality: str)
                                 # пиним явно: иначе коридор основного движка
                                 # утянул бы сессию владельца в чужой прогон.
                                 _cfg_view["_tidal_session_storage"] = str(_tdp.slot_session(_td_slot))
+                                # Refresh слота — чтобы движок мог ПЕРЕ-поднять
+                                # его сессию ЕГО же токеном, если файл окажется
+                                # пуст (самолечение ensure_run_session, 08.11.2026).
+                                _cfg_view["_tidal_refresh"] = str(_td_acct.get("tidal-refresh") or "")
                             if _td_acct.get("tidal-country"):
                                 _cfg_view["tidal-country"] = _td_acct["tidal-country"]
                             task["log"].append(
@@ -3298,7 +2805,8 @@ async def _run_engine_task(task: dict, engine_name: str, url: str, quality: str)
             try:
                 from ripster import qobuz_pool as _qzp
                 _qz_pool = _qzp.get_pool(_config)
-                if _qz_pool is not None:
+                # гость со СВОИМ qobuz-токеном → мимо владельческого пула
+                if _qz_pool is not None and "qobuz-auth-token" not in _guest_own_keys:
                     from ripster import account_fallback as _afb
                     _qz_acq = await asyncio.to_thread(
                         _qz_pool.acquire, tuple(_afb.tried_slots(task, "qobuz")))
@@ -3331,7 +2839,10 @@ async def _run_engine_task(task: dict, engine_name: str, url: str, quality: str)
             try:
                 from ripster import soundcloud_pool as _scp
                 _sc_pool = _scp.get_pool(_config)
-                if _sc_pool is not None:
+                # гость со СВОИМ soundcloud-oauth-token → мимо владельческого пула
+                # (его oauth-token — это и есть download-credential SC, в отличие
+                # от Tidal/Spotify, где пулом подменяется сессия/blob).
+                if _sc_pool is not None and "soundcloud-oauth-token" not in _guest_own_keys:
                     from ripster import account_fallback as _afb
                     _sc_acq = await asyncio.to_thread(
                         _sc_pool.acquire, tuple(_afb.tried_slots(task, engine_name)))
@@ -3837,7 +3348,7 @@ async def _run_engine_task(task: dict, engine_name: str, url: str, quality: str)
             and _RE_GAMDL_MANIFEST_ERR.search(log_text)
         ):
             from ripster.apple_router import local_wrapper_session_alive as _lw_alive
-            if _lw_alive(_config):
+            if (await asyncio.to_thread(_lw_alive, _config)):
                 # Хендофф на zhaarey ALAC — не терминал (см. выше). 18.09.2026.
                 task["_in_retry"] = True
                 raise _NeedZhaareyFallback("alac")
@@ -4150,6 +3661,30 @@ async def _run_engine_task(task: dict, engine_name: str, url: str, quality: str)
                             await _guard_quality_mismatch(task, audio, tid)
                         except Exception as _iv_e:
                             print(f"[integrity] verify skipped: {_iv_e}", flush=True)
+                    # Страж обрезки («残血»): decode-check выше пропускает короткий
+                    # обрывок трека так же легко, как целый, а страж недостачи
+                    # считает только ЧИСЛО файлов — альбом, где все файлы на месте,
+                    # но один обрезан, проходит как зелёный «готово». Сверяем
+                    # фактическую длительность с длиной из каталога (trackTimeMillis).
+                    # По умолчанию ВЫКЛЮЧЕН (пороги не выверены на живых данных) —
+                    # только лог, доставку не блокирует, статус не меняет.
+                    if _config.get("truncation-check", False) and audio:
+                        try:
+                            from ripster.duration_check import find_truncated, expected_by_track
+                            _exp = expected_by_track((task.get("meta") or {}).get("tracks"))
+                            if _exp:
+                                _tc = await asyncio.to_thread(find_truncated, audio, _exp, _config)
+                                if _tc["short"]:
+                                    _short = _tc["short"]
+                                    task["_truncated"] = _short
+                                    _desc = ", ".join(
+                                        f"{s['name']} ({s['actual']:.0f}s/{s['expected']:.0f}s)"
+                                        for s in _short)
+                                    task.setdefault("log", []).append(
+                                        f"[truncation] short vs catalog: {_desc}")
+                                    print(f"[truncation] {_dm.short_id(tid)}: {_desc}", flush=True)
+                        except Exception as _tc_e:
+                            print(f"[truncation] check skipped: {_tc_e}", flush=True)
                 else:
                     # Канарейка качает в СОБСТВЕННУЮ temp-папку вне save-роотов
                     # библиотеки, а общий `_get_task_dir` валидирует путь через

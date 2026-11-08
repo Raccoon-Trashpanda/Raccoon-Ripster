@@ -1389,6 +1389,12 @@ function applyConfig() {
   // пустым и не показывал владельцу, что на самом деле шлёт уведомления.
   setChk('s-notify-on-done',    c['notify-on-done'] === true);
   setChk('s-notify-on-release', c['notify-on-release'] !== false);
+  // Тумблер wake-word «енот»: восстанавливаем ЗДЕСЬ, а не только в
+  // showStab('global'), который срабатывает только по КЛИКУ по вкладке. На свежей
+  // загрузке «Общие» уже активна → showStab не вызывался, и чекбокс оставался
+  // снятым, хотя RipVoiceWake.onInit (ниже в этом же 'init') уже включил
+  // слушание: пользователь видел «выключено» при работающем микрофоне.
+  setChk('s-voice-wake', c['voice-wakeword-enot'] === true || c['voice-wakeword-enot'] === 'true');
   setVal('s-coversize',  c['cover-size']||'3000x3000');
   setVal('s-coverfmt',   c['cover-format']||'jpg');
   setChk('s-embedlrc',   c['embed-lrc']);

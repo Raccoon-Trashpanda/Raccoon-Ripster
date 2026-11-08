@@ -5,7 +5,7 @@
 // ======================================================================
 
 // ── Settings → Цвета сервисов: per-service color picker ───────────────────
-const _SVC_PICKER_LIST = ['apple','qobuz','tidal','deezer','spotify','soundcloud','bbc','beatport','jiosaavn'];
+const _SVC_PICKER_LIST = ['apple','qobuz','tidal','deezer','spotify','soundcloud','bbc','beatport','jiosaavn','youtube'];
 function renderSvcColorGrid() {
   const grid = document.getElementById('svc-color-grid');
   if (!grid) return;
@@ -242,6 +242,8 @@ function detectSvcFromUrl(url) {
   if(url.includes('beatport.com'))     return 'beatport';
   if(url.includes('jiosaavn.com'))     return 'jiosaavn';
   if(url.includes('music.yandex.'))    return 'yandex';
+  if(url.includes('music.youtube.'))   return 'youtube';
+  if(url.includes('youtube.com') || url.includes('youtu.be')) return 'youtube';
   return null;
 }
 
@@ -258,6 +260,7 @@ function showUrlServiceModal(url, quality, detectedSvc) {
     spotify:  {label:'Spotify',     color:'#1db954', engines:['→ Apple Music','→ Deezer','→ Qobuz']},
     beatport: {label:'Beatport',    color:'#01f49c', engines:['OrpheusDL']},
     jiosaavn: {label:'JioSaavn',    color:'#2bc5b4', engines:['OrpheusDL']},
+    youtube:  {label:'YouTube',     color:'#ff0000', engines:['yt-dlp']},
   };
 
   const svcInfo = SVC_INFO[detectedSvc] || {label:detectedSvc,color:'var(--muted)',engines:[t('q.auto_word')]};

@@ -44,10 +44,17 @@
   // ── UI ─────────────────────────────────────────────────────────────────────
   function ensureUI() {
     if (document.getElementById('rip-voice-btn')) return;
+    // Голос — инструмент ТОЛЬКО владельца (решение владельца 24.10): гостю кнопку
+    // не создаём. guest-mode может проставиться позже (async session-info) — тогда
+    // кнопку сносит guest_admin.js. Бэкенд voice/* тоже owner-only.
+    if (document.body.classList.contains('guest-mode') || (window.S && window.S.guestMode)) return;
     var css = document.createElement('style');
     css.textContent = [
-      '#rip-voice-btn{position:fixed;right:18px;bottom:18px;z-index:9000;',
+      '#rip-voice-btn{position:fixed;right:18px;bottom:18px;z-index:10200;',
       'width:56px;height:56px;border-radius:50%;border:none;cursor:pointer;',
+      /* z был 9000 — НИЖЕ таб-бара(10100) и миниплеера, поэтому кнопка пряталась
+         ЗА миниплеером, когда ассистент включал трек (жалоба 19.10). 10200 —
+         выше баров, но ниже оверлея записи (100050). */
       'background:var(--accent,#6c8cff);color:#fff;box-shadow:0 4px 16px rgba(0,0,0,.35);',
       'display:flex;align-items:center;justify-content:center;font-size:24px;',
       'transition:transform .15s,background .2s;}',
@@ -58,7 +65,7 @@
       /* В покое пузырь НЕ видно вовсе: opacity:0 оставлял в слое пустую
          тёмную плашку над микрофоном (жалоба 19.10.2026). visibility
          гасит её полностью, .show возвращает с плавностью. */
-      '#rip-voice-pop{position:fixed;right:18px;bottom:84px;z-index:9000;max-width:320px;',
+      '#rip-voice-pop{position:fixed;right:18px;bottom:84px;z-index:10200;max-width:320px;',
       'background:var(--panel,#1b1d24);color:var(--text,#e8e8ea);border:1px solid var(--border,#333);',
       'border-radius:12px;padding:10px 13px;font-size:14px;line-height:1.35;',
       'box-shadow:0 6px 22px rgba(0,0,0,.4);opacity:0;visibility:hidden;transform:translateY(8px);',
@@ -70,7 +77,14 @@
       '#rip-voice-btn{bottom:calc(env(safe-area-inset-bottom, 0px) + 64px);}',
       '#rip-voice-pop{bottom:calc(env(safe-area-inset-bottom, 0px) + 130px);}',
       'body.guest-mode #rip-voice-btn{bottom:calc(env(safe-area-inset-bottom, 0px) + 124px);}',
-      'body.guest-mode #rip-voice-pop{bottom:calc(env(safe-area-inset-bottom, 0px) + 190px);}}'
+      'body.guest-mode #rip-voice-pop{bottom:calc(env(safe-area-inset-bottom, 0px) + 190px);}',
+      /* Когда играет трек, миниплеер (bottom:56, ~72px высотой) перекрывал кнопку.
+         Поднимаем её НАД миниплеером — как #notif-stack (128/188px). fp-open не
+         трогаем: там свой полноэкранный слой. */
+      'body:has(#preview-player.visible):not(.fp-open) #rip-voice-btn{bottom:calc(env(safe-area-inset-bottom, 0px) + 128px);}',
+      'body:has(#preview-player.visible):not(.fp-open) #rip-voice-pop{bottom:calc(env(safe-area-inset-bottom, 0px) + 194px);}',
+      'body.guest-mode:has(#preview-player.visible):not(.fp-open) #rip-voice-btn{bottom:calc(env(safe-area-inset-bottom, 0px) + 188px);}',
+      'body.guest-mode:has(#preview-player.visible):not(.fp-open) #rip-voice-pop{bottom:calc(env(safe-area-inset-bottom, 0px) + 254px);}}'
     ].join('');
     document.head.appendChild(css);
 
@@ -230,9 +244,19 @@
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (e) {
-      var nm = (e && e.name) || '';
-      say(tr(nm === 'NotAllowedError' || nm === 'SecurityError'
-             ? 'voice.mic_denied' : 'voice.no_mic'));
+      var nm = (e && e.name) || 'Error';
+      var key = 'voice.no_mic';
+      if (nm === 'NotAllowedError' || nm === 'SecurityError') key = 'voice.mic_denied';
+      // NotFound = на этой машине НЕТ микрофона (частый случай при удалённом
+      // доступе к экрану ПК — микрофон физически на телефоне, не на ПК).
+      else if (nm === 'NotFoundError' || nm === 'DevicesNotFoundError' ||
+               nm === 'OverconstrainedError') key = 'voice.mic_absent';
+      // NotReadable/Abort = устройство есть, но ОС не отдаёт поток: микрофон
+      // занят другим приложением (Voicemod/OBS/Steam) либо «эксклюзивный режим».
+      else if (nm === 'NotReadableError' || nm === 'AbortError') key = 'voice.mic_busy';
+      // Техническое имя ошибки показываем рядом — чтобы причина читалась сразу,
+      // без гадания (диагностика жалобы ПК 19.10.2026).
+      say(tr(key) + ' [' + nm + ']');
       return;
     }
     var AC = window.AudioContext || window.webkitAudioContext;
@@ -240,14 +264,22 @@
     var src = ctx.createMediaStreamSource(stream);
     var proc = ctx.createScriptProcessor(4096, 1, 1);
     var chunks = [];
+    // VAD-пороги: сам определяем конец речи, чтобы не тапать повторно (просьба
+    // 19.10.2026). Ждём НАЧАЛА речи, затем ~1.1с тишины = конец фразы → авто-стоп.
+    var VAD_SPEAK = 0.16, VAD_SILENCE = 0.09, VAD_HANG_MS = 1100;
     proc.onaudioprocess = function (ev) {
       var d = ev.inputBuffer.getChannelData(0);
       chunks.push(new Float32Array(d));
-      // RMS → облако пульсирует в такт речи; посамplно, но на 4096 это копейки
-      if (window.RipVoiceOrb) {
-        var s = 0;
-        for (var i = 0; i < d.length; i += 8) s += d[i] * d[i];
-        window.RipVoiceOrb.level(Math.min(1, Math.sqrt(s / (d.length / 8)) * 4));
+      var s = 0;
+      for (var i = 0; i < d.length; i += 8) s += d[i] * d[i];
+      var lvl = Math.min(1, Math.sqrt(s / (d.length / 8)) * 4);
+      if (window.RipVoiceOrb) window.RipVoiceOrb.level(lvl);   // облако пульсирует
+      if (!_rec) return;
+      var nowm = (ctx.currentTime || 0) * 1000;
+      if (lvl >= VAD_SPEAK) { _rec.spoke = true; _rec.silT = 0; }
+      else if (_rec.spoke && lvl < VAD_SILENCE) {       // тишина ПОСЛЕ речи
+        if (!_rec.silT) _rec.silT = nowm;
+        else if (nowm - _rec.silT >= VAD_HANG_MS) { _rec.silT = 0; stopRec(); }
       }
     };
     src.connect(proc);
@@ -449,6 +481,23 @@
       supported: supported
     };
   })();
+
+  // Голос — только владельцу. guest-mode приходит асинхронно (после session-info),
+  // уже ПОСЛЕ создания кнопки — поэтому следим за классом body и сносим кнопку/
+  // оверлей ассистента, если стали гостем (+ глушим wake).
+  function _killVoiceForGuest() {
+    if (!(document.body.classList.contains('guest-mode') || (window.S && window.S.guestMode))) return;
+    ['rip-voice-btn', 'rip-voice-pop', 'rip-voice-overlay',
+     'rip-voice-orb-canvas', 'rip-voice-orb-aura'].forEach(function (id) {
+      var el = document.getElementById(id); if (el) el.remove();
+    });
+    try { if (window.RipVoiceWake) window.RipVoiceWake.setEnabled(false); } catch (e) {}
+  }
+  try {
+    new MutationObserver(_killVoiceForGuest).observe(
+      document.body, { attributes: true, attributeFilter: ['class'] });
+  } catch (e) {}
+  _killVoiceForGuest();
 
   window.RipVoiceWake = Wake;
   window.RipVoiceOverlay = { open: openOverlay, close: closeOverlay };  // тесты и будущие точки входа

@@ -98,6 +98,30 @@ def _ensure_mv_audio_fallback() -> None:
               "for --key»", flush=True)
 
 
+def _cookies_have_mut(path: str) -> bool:
+    """True только если cookies.txt РЕАЛЬНО содержит непустой media-user-token
+    для домена .music.apple.com — ровно то, что требует gamdl
+    (create_from_netscape_cookies, api/apple_music.py). Существования файла мало:
+    заглушечный cookies.txt (есть, но без токена) раньше считался «пригодным»,
+    движок предпочитал его wrapper'у и падал «media-user-token not found» на
+    видео/AAC. Это же уважает модель учёток: у гостя со СВОИМ токеном он тут
+    есть → качаем его токеном; нет → уходим на наш wrapper (премиум-путь)."""
+    try:
+        p = Path(path)
+        if not p.is_file():
+            return False
+        for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            if ln.startswith("#") or not ln.strip():
+                continue
+            parts = ln.split("\t")
+            if (len(parts) >= 7 and parts[5] == "media-user-token"
+                    and parts[6].strip() and ".music.apple.com" in parts[0]):
+                return True
+    except Exception:
+        pass
+    return False
+
+
 @register
 class GamdlEngine(EngineBase):
     name = "gamdl"
@@ -134,7 +158,10 @@ class GamdlEngine(EngineBase):
         # Запоминаем на движке: `is_finished` конфига не получает, а объяснить
         # отказ без пути к файлу куки нельзя (см. `_no_sub_reason`).
         self._cookies_path = cookies
-        cookies_friendly = quality in _COOKIES_OK and Path(cookies).is_file()
+        # «Пригодны» cookies, только если в них ЕСТЬ media-user-token (не просто
+        # файл на месте): пустой/заглушечный cookies.txt не должен уводить видео
+        # с живого wrapper'а в заведомый отказ (см. _cookies_have_mut).
+        cookies_friendly = quality in _COOKIES_OK and _cookies_have_mut(cookies)
         use_wrapper = bool(config.get("gamdl-use-wrapper")) and not cookies_friendly
         if use_wrapper:
             cmd += _flag("use-wrapper")
@@ -186,7 +213,10 @@ class GamdlEngine(EngineBase):
         if is_mv:
             cmd += _flag("music-video-remux-mode", config.get("gamdl-mv-remux-mode", "ffmpeg"))
             cmd += _flag("music-video-resolution", config.get("gamdl-mv-resolution", "1080p"))
-            cmd += _flag("ffmpeg-path",            config.get("gamdl-ffmpeg-path", "ffmpeg"))
+            # Пустой gamdl-ffmpeg-path (в config.yaml '') раньше уезжал в gamdl как
+            # пустая строка → None в команде nm3u8dlre → TypeError list2cmdline и
+            # «1 ошибка» на КАЖДОМ клипе. ffmpeg есть в PATH — падаем на него.
+            cmd += _flag("ffmpeg-path",            config.get("gamdl-ffmpeg-path") or "ffmpeg")
 
         # Boolean flags
         if config.get("gamdl-overwrite"):          cmd += _flag("overwrite")

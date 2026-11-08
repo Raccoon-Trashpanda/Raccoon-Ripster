@@ -174,7 +174,7 @@ async def add_to_queue(body: dict, request: Request):
         raise HTTPException(400,
             "URL not from a supported service. Supported: Apple Music, "
             "Deezer, Qobuz, Tidal, Spotify, SoundCloud, Beatport, Yandex Music, BBC Sounds, "
-            "JioSaavn")
+            "JioSaavn, YouTube, Sber Zvuk")
 
     svc     = _detect_service(url) if _detect_service else "apple"
 

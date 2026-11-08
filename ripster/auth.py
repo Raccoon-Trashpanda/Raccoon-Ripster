@@ -77,6 +77,14 @@ _GUEST_GET_EXACT = frozenset({
     "/api/info", "/api/meta", "/api/release/expand",
     "/api/download-file", "/api/cover/best", "/api/queue",
     "/api/soundcloud/search",
+    # Browser-side Apple download for a WEB GUEST (offloads our PC). Exactly the
+    # two GETs AppleWeb calls when a pasted link opens the card:
+    #   • /api/relay/mykey       — role-branches internally; a guest gets a relay
+    #                              key with a tight quota (never the owner key);
+    #   • /api/apple/web-resolve — READ-only metadata (cover + tracklist adamIds).
+    # EXACT, not a prefix: /api/relay/admin/* and /api/apple/set-token|cookies
+    # (which mutate owner state) stay owner-only.
+    "/api/relay/mykey", "/api/apple/web-resolve",
 })
 _GUEST_GET_PREFIX  = ("/api/artist/", "/api/album/", "/api/soundcloud/playlist/",
                       "/api/lyrics")
@@ -478,6 +486,15 @@ def install(app, config: dict, save_config: Callable[[dict], None]) -> None:
                 return await call_next(request)
 
         path = request.url.path
+        # Анти-скрейп: владельческую разметку view-фрагментов (/static/views/*.html)
+        # не отдаём тому, кто не прошёл как владелец. /static/ ниже публичен, иначе
+        # по прямому URL можно вытянуть саму разметку опций владельца через туннель
+        # (публичная сборка — один пользователь-владелец; решение владельца 24.10).
+        if path.startswith("/static/views/") and path.endswith(".html"):
+            _owner_ok = verify_session_cookie(request.cookies.get("ripster-session", "")) \
+                or verify_bearer(bearer_from_request(request), OWNER_BEARER_SCOPE)
+            if not _owner_ok:
+                return JSONResponse({"error": "forbidden"}, status_code=403)
         # NOTE: the Apple auth routes (/apple/, /api/apple/) are intentionally NOT
         # public. They mutate owner state (set-token overwrites media-user-token,
         # POST /api/apple/cookies writes cookies.txt to disk), so exposing them

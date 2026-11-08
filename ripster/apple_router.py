@@ -72,7 +72,9 @@ def key_request_storefront(url: str, acct_sf: str) -> tuple[str, bool]:
 # the storefront — публичный пул носит мультирегиональные учётки, поэтому
 # препрелиз он берёт оттуда. (Проверено ранее: иностранная ссылка у
 # публичного враппера скачивается.)
-_REGION_PROBE = ["nz", "au", "us", "ca", "jp", "gb", "de", "fr", "ie", "nl"]
+_REGION_PROBE = ["nz", "au", "us", "ca", "gb", "de", "fr", "ie", "nl", "jp",
+                 "in", "tw", "kr", "sg", "hk", "my", "th", "br", "mx", "es",
+                 "it", "tr"]
 _AVAIL_CACHE: dict = {}        # apple_id -> (ts, url_or_None)
 _AVAIL_TTL = 1800.0
 

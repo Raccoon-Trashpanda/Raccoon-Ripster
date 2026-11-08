@@ -13,6 +13,8 @@ _SVC_PATH_KEYS: dict[str, str] = {
     "orpheus":    "orpheus-save-path",
     "spotify":    "orpheus-save-path",  # OrpheusDL is the only Spotify downloader
     "yandex":     "yandex-save-path",
+    "youtube":    "youtube-save-path",
+    "zvuk":       "zvuk-save-path",
 }
 
 # Quality folder names — the <quality> subdirectory under <save-path>/<service>/ (always on:
@@ -32,6 +34,7 @@ _QUALITY_FOLDER: dict[str, str] = {
     "aac-lc":       "AAC 256",
     # Deezer
     "flac":         "FLAC",
+    "flac24":       "FLAC HiRes 24",
     "mp3_320":      "MP3 320",
     "mp3_128":      "MP3 128",
     # Qobuz (numeric IDs)
@@ -53,8 +56,10 @@ _QUALITY_FOLDER: dict[str, str] = {
     "hq":           "AAC 256",
     # Замеренные классы транскодов (ripster/sc_transcoding.folder_quality):
     # папка обязана называть ФАКТ файла, а не запрос — 25.09 «AAC 256» крыла 160.
+    # aac_128 — потолок YouTube без аккаунта (engines/youtube._measured_quality).
     "aac_256":      "AAC 256",
     "aac_160":      "AAC 160",
+    "aac_128":      "AAC 128",
     "aac_96":       "AAC 96",
     # Beatport / other
     "minimum":      "MP3 128",

@@ -1965,6 +1965,25 @@
             </div>
           </div>
 
+          <!-- Login + password → ARL: несколько аккаунтов за раз, строка = аккаунт -->
+          <div style="background:rgba(162,56,255,.06);border:1px solid rgba(162,56,255,.15);border-radius:9px;padding:10px 12px;margin-bottom:10px">
+            <div style="font-size:11px;font-weight:700;color:#a238ff;margin-bottom:8px" data-i18n="s.dz_login_title">🔐 Вход по логину и паролю</div>
+            <div style="font-size:10px;color:var(--muted);margin-bottom:8px;line-height:1.5" data-i18n="s.dz_login_hint">
+              Логины и пароли — по одному на строку, в одинаковом порядке. Ripster сам войдёт в каждый аккаунт и получит ARL; пароли не сохраняются.
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <textarea id="s-deezer-logins" rows="3" spellcheck="false" autocomplete="off" placeholder="Логины (email) — по одному в строке" data-i18n-ph="s.dz_login_logins_ph"
+                style="font-family:var(--mono);font-size:11px;flex:1;min-width:180px;resize:vertical;line-height:1.4"></textarea>
+              <textarea id="s-deezer-passwords" rows="3" spellcheck="false" autocomplete="off" placeholder="Пароли — по одному в строке" data-i18n-ph="s.dz_login_passwords_ph"
+                style="font-family:var(--mono);font-size:11px;flex:1;min-width:180px;resize:vertical;line-height:1.4"></textarea>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap">
+              <button id="s-deezer-login-btn" class="btn-sm" onclick="deezerLoginMulti()" style="padding:6px 12px;background:rgba(162,56,255,.18);color:#a238ff;border:1px solid rgba(162,56,255,.4);border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;font-family:var(--font)"><span data-i18n="s.dz_login_btn">🔑 Войти и получить ARL</span></button>
+              <div id="s-deezer-login-status" style="font-size:11px;color:var(--muted);flex:1;min-width:160px"></div>
+            </div>
+            <div id="s-deezer-login-results" style="font-size:11px;margin-top:8px;line-height:1.6"></div>
+          </div>
+
           <!-- Multi-account pool: several ARLs, downloads load-balanced across them -->
           <div style="background:rgba(162,56,255,.06);border:1px solid rgba(162,56,255,.15);border-radius:9px;padding:10px 12px;margin-bottom:10px">
             <div style="font-size:11px;font-weight:700;color:#a238ff;margin-bottom:8px"><span data-i18n="s.extra_accounts">➕ Доп. аккаунты (балансировка загрузок)</span></div>

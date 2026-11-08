@@ -640,7 +640,7 @@ function _bbcLoadTracklistInto(pid, title, artist, dur, tl) {
 // меняет, хуже отсутствующей»).
 function _bbcDetailActions(schedBtn, pid, vpid, title, artist, art) {
   const btn = (bg, bd, clr) => `flex:1;padding:8px 0;border:1px solid ${bd};background:${bg};border-radius:8px;font-size:12px;font-weight:600;color:${clr};cursor:pointer;font-family:var(--font)`;
-  const j = (s) => (s || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+  const j = (s) => (s || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
   if (schedBtn) return `<div style="display:flex;gap:7px;margin-top:14px">${schedBtn}</div>`;
   return `
       <div style="display:flex;gap:7px;margin-top:14px">

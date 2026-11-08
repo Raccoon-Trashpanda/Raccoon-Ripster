@@ -386,6 +386,11 @@ async def apple_save_cookies(request: Request):
         if p.parent and str(p.parent) not in ("", "."):
             p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text + ("" if text.endswith("\n") else "\n"), encoding="utf-8")
+        try:
+            from ripster.file_perms import restrict_file_perms
+            restrict_file_perms(p)
+        except Exception:
+            pass
     except Exception as e:
         return {"ok": False, "error": str(e)}
     lines = [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
@@ -412,6 +417,87 @@ async def apple_auth_status():
         "bearer_set":  bool(bearer),
         "storefront":  _cfg.get("storefront", ""),
     }
+
+
+@router.get("/api/apple/web-resolve")
+async def apple_web_resolve(request: Request):
+    """Ссылка Apple Music → данные для БРАУЗЕРНОГО скачивания.
+
+    Сервер лишь резолвит публичные метаданные (iTunes Lookup, без авторизации)
+    и отдаёт adamId трека(ов). Сегменты и расшифровку SAMPLE-AES тянет сам
+    браузер через /relay/* + temari.wasm — так наш ПК разгружен, Apple «делает
+    себя сам». Маршрут публичный (не в GUEST_BLOCKED) → доступен и гостю.
+
+    Ответ: {ok, type:'song'|'album', adamId, title, artist, album, cover,
+            tracks:[{num,title,artist,dur,adamId}]}.
+    Трек всегда скачиваем прямо; у альбома каждый трек несёт свой adamId.
+    """
+    from ripster.i18n_msg import imsg
+    from ripster.metadata import apple as _ap
+
+    url = (request.query_params.get("url") or "").strip()
+    if not url:
+        return {"ok": False, "error_key": "apple.web_no_url",
+                "error": "не передана ссылка Apple Music"}
+    try:
+        meta = await _ap.fetch_meta(url)
+    except Exception as e:                                      # noqa: BLE001
+        return {"ok": False, "error_key": "apple.web_bad_url",
+                "error_args": {"err": str(e)},
+                "error": f"не разобрал ссылку: {e}"}
+    if not meta:
+        return {"ok": False, "error_key": "apple.web_not_found",
+                "error": "Apple ничего не вернул по этой ссылке"}
+
+    is_track = (meta.get("type") == "songs")
+    out = {
+        "ok":     True,
+        "type":   "song" if is_track else "album",
+        "adamId": str(meta.get("id") or ""),
+        "title":  meta.get("title") or "",
+        "artist": meta.get("artist") or "",
+        "album":  meta.get("album") or "",
+        "cover":  meta.get("artworkUrl") or "",
+        "tracks": [],
+    }
+    if is_track:
+        out["tracks"] = [{
+            "num":    meta.get("trackNumber") or 1,
+            "title":  meta.get("title") or "",
+            "artist": meta.get("artist") or "",
+            "dur":    int((meta.get("duration") or 0) / 1000),
+            "adamId": str(meta.get("id") or ""),
+        }]
+        return out
+
+    # Альбом: fetch_meta даёт треклист БЕЗ per-track adamId — добираем его из того
+    # же публичного iTunes-ответа (поле trackId), чтобы браузер качал каждый трек.
+    try:
+        rows = await _ap._itunes_lookup_raw(out["adamId"], meta.get("storefront") or "us")
+    except Exception:                                           # noqa: BLE001
+        rows = []
+    tracks = []
+    for t in rows:
+        if t.get("wrapperType") != "track":
+            continue
+        tid = t.get("trackId")
+        if not tid:
+            continue
+        tracks.append({
+            "num":    t.get("trackNumber") or (len(tracks) + 1),
+            "title":  t.get("trackName") or "",
+            "artist": t.get("artistName") or "",
+            "dur":    int((t.get("trackTimeMillis") or 0) / 1000),
+            "adamId": str(tid),
+        })
+    out["tracks"] = tracks
+    if not tracks:
+        # Публичный iTunes не раскрывает треки этого альбома (бывает у DJ-миксов).
+        out["ok"] = False
+        out["error_key"] = "apple.web_no_tracks"
+        out["error"] = imsg("apple.web_no_tracks",
+                            "Apple не раскрыл треки этого альбома для браузера")
+    return out
 
 
 # ── HTML helpers ──────────────────────────────────────────────────────────────

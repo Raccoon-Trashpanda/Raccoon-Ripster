@@ -164,6 +164,39 @@ def pool_enabled(config: dict) -> bool:
     return len(_configured_accounts(config)) >= 2
 
 
+def has_live_account(config: dict) -> bool:
+    """Есть ли ХОТЬ ОДНА пригодная учётка — primary или из пула `qobuz-accounts`.
+
+    Нужно там, где решают «сервис активен», не ходя в сеть (панель, `/api/
+    services/status`). Раньше эти места смотрели только на `qobuz-auth-token`:
+    при пустом primary Qobuz красился упавшим, хотя три рабочие учётки в пуле
+    спокойно качали (29.10.2026). Пул здесь важнее primary именно потому, что
+    `acquire()` всё равно берёт годные слоты первым.
+
+    `health_rank` ходит в сеть НЕ обязан: читает только измеренный кэш.
+    Непроверенную учётку ранг ставит 2 — то есть «не судим», а не «мертва», —
+    поэтому живая запись в пуле засчитывается сразу, а снятая автоматикой или
+    с погасшей подпиской (ранг 3) — нет.
+    """
+    return any(health_rank(a) < 3 for a in _configured_accounts(config))
+
+
+def active_secret(config: dict) -> str:
+    """Секрет учётки, которую `acquire()` поставил бы первой, — для подсветки в
+    реестре (`account_roster`). При пустом primary раньше «активной» не оказывалась
+    ни одна карточка, потому что сверялись с пустым `qobuz-auth-token` (29.10.2026).
+    Тот же порядок, что у SoundCloud (`soundcloud_pool.active_token`)."""
+    accounts = _configured_accounts(config)
+    if not accounts:
+        return ""
+    order = _afb.order_indices(accounts)
+    usable = [i for i in order if health_rank(accounts[i]) < 3] or order
+    if not usable:
+        return ""
+    from ripster import qobuz_accounts as _qa
+    return _qa.account_secret(accounts[usable[0]])
+
+
 class QobuzPool:
     def __init__(self, accounts: list[dict], base_dir: Path):
         self.accounts = accounts

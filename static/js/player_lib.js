@@ -187,6 +187,35 @@ function _libCopyPath(p) {
   try { navigator.clipboard.writeText(p); toast(t('pl.path_copied'), 'var(--muted)', '', 1500); } catch {}
 }
 
+// A single local file can be a whole DJ mix / album image with a sidecar .cue.
+// When such a file plays, surface the CUE's tracks as player chapters so the
+// «Трек-лист» lists them and the progress bar gets per-track ticks you can jump
+// between. Called from _playPreviewAt's "clear chapters" branch (player.js);
+// a no-op (chapters stay cleared) for files that have no CUE. Guarded so a slow
+// fetch can't paint chapters onto a track the user has since skipped past.
+function _libMaybeCueChapters(item) {
+  if (!item) return;
+  const m = String(item.url || '').match(/^\/api\/library\/file\?p=(.+)$/);
+  if (!m) return;                       // only disk files served by the library
+  const myPosKey = item.posKey;
+  fetch('/api/library/cue?p=' + encodeURIComponent(decodeURIComponent(m[1])))
+    .then(r => r.json())
+    .then(res => {
+      if (!res || !res.found) return;
+      const q = Preview.queue && Preview.queue[Preview.idx];
+      if (!q || q.posKey !== myPosKey) return;   // user moved on — don't clobber
+      const chapters = (res.tracks || [])
+        .filter(x => x.seconds != null && x.label)
+        .map(x => ({ seconds: x.seconds, artist: x.artist || '',
+                     title: x.title || '', label: x.label }));
+      if (chapters.length && typeof _playerSetChapters === 'function') {
+        _playerSetChapters(chapters);
+        if (typeof _renderChapterTicks === 'function') _renderChapterTicks();
+      }
+    })
+    .catch(() => {});
+}
+
 function playLibraryTrack(cid) {
   const it = _LIB.items.find(x => x.id === cid);
   if (!it) { toast(t('pl.no_idx'), 'var(--red)'); return; }
@@ -653,7 +682,15 @@ async function updateQualitySelector(svc) {
   }
   try {
     const qs = await (await fetch(`/api/qualities?service=${apiSvc}`)).json();
-    if(!qs || !qs.length) return;
+    if(!qs || !qs.length) {
+      // Сервер не смог резолвить движок сервиса. Раньше здесь молча стоял
+      // `return`: в dropdown оставался чужой список (обычно Apple-кодеки), и
+      // человек выбирал FLAC там, где его не бывает. Пустой список = честная
+      // строка «недоступно», без права поставить в очередь.
+      sel.innerHTML = `<option value="" disabled selected>${escapeHtml(t('t.qualities_unavailable'))}</option>`;
+      sel.dataset.svc = '';
+      return;
+    }
     sel.innerHTML = qs.map(q =>
       `<option value="${escapeHtml(q.id)}">${escapeHtml(q.label)} — ${escapeHtml(q.sub||'')}</option>`
     ).join('');
