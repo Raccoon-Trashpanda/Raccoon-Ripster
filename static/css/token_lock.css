@@ -1,0 +1,29 @@
+/* token_lock.css — карточка «токен сохранён» и выбор «Ключ / Свои токены» (static/js/token_lock.js).
+ * Грузится всегда, в любом дизайне: требование функциональное, не оформительское.
+ * Цвета — семантические токены main.css с запасными старыми именами. */
+.tlock{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;margin:4px 0 12px;border-radius:12px;
+  background:var(--success-tint, rgba(62,207,170,.12));border:1px solid color-mix(in srgb, var(--success-text, #3ecfaa) 28%, transparent)}
+.tlock-dot{width:9px;height:9px;border-radius:50%;background:var(--success-text,#3ecfaa);flex:none;
+  box-shadow:0 0 0 4px color-mix(in srgb, var(--success-text,#3ecfaa) 20%, transparent)}
+.tlock-body{flex:1;min-width:180px}
+.tlock-title{font-size:13px;font-weight:650;color:var(--text-primary,var(--text))}
+.tlock-mask{font-family:var(--mono);color:var(--text-tertiary,var(--muted));letter-spacing:1px;margin-left:4px}
+.tlock-sub{font-size:11.5px;color:var(--text-secondary,var(--muted));margin-top:2px}
+.tlock-out{font-size:11.5px;margin-top:4px}
+.tlock-acts{display:flex;gap:6px}
+.tlock-check[disabled]{opacity:.5;cursor:not-allowed}
+.gt-svc.tl-locked .field-group, .gt-svc.tl-locked .settings-row, .gt-svc.tl-locked .gt-clear,
+.gt-svc.tl-locked > div[data-i18n$="_how"]{display:none!important}
+#view-guest-tokens.tl-src-key .gt-svc,
+#view-guest-tokens.tl-src-key button[onclick="saveGuestTokens()"],
+#view-guest-tokens.tl-src-key #gt-msg,
+#view-guest-tokens.tl-src-key div[data-i18n="gt.warning"]{display:none!important}
+.tl-source .tl-seg{position:relative;display:inline-grid;grid-template-columns:1fr 1fr;padding:3px;border-radius:11px;
+  background:var(--surface-sunken,var(--bg));border:1px solid var(--border-subtle,var(--border));min-width:280px}
+.tl-seg button{position:relative;z-index:1;background:none;box-shadow:none;color:var(--text-secondary,var(--muted));font-weight:600;padding:8px 14px;border-radius:8px}
+.tl-seg button[aria-checked="true"]{color:var(--text-primary,var(--text))}
+.tl-seg-thumb{position:absolute;top:3px;bottom:3px;left:3px;width:calc(50% - 3px);border-radius:8px;background:var(--surface-raised,var(--surface));
+  box-shadow:0 1px 3px rgb(0 0 0 / .18);transition:transform 427ms cubic-bezier(.2,1.25,.4,1)}
+.tl-seg:has(button[data-src="own"][aria-checked="true"]) .tl-seg-thumb{transform:translateX(100%)}
+.tl-source-note{font-size:12px;color:var(--text-secondary,var(--muted));margin-top:8px}
+
