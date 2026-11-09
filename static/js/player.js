@@ -4488,6 +4488,15 @@ else _rwInit();
 async function audioEngineInit() {
   const box = document.getElementById('aeng-body');
   if (!box) return;
+  // The own audio path plays on the Ripster PC's sound card — only meaningful when
+  // the viewer is physically at that PC (page opened over loopback). From a phone /
+  // tunnel / LAN it's a different machine: picking the PC's devices is pointless,
+  // sound goes through the viewer's browser anyway.
+  const _h = location.hostname;
+  if (!(_h === '127.0.0.1' || _h === 'localhost' || _h === '::1' || _h === '[::1]')) {
+    box.innerHTML = `<div class="toggle-sub">${esc(t('aeng.remote'))}</div>`;
+    return;
+  }
   box.innerHTML = `<div class="toggle-sub">${esc(t('aeng.loading'))}</div>`;
   let d = null;
   try { d = await api('GET', '/api/audio/devices'); }
