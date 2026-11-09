@@ -1298,11 +1298,11 @@ img[data-cover].loaded{
   /* Push notification stack above the tab bar */
   #notif-stack{bottom:68px;right:10px;max-width:calc(100vw - 20px)}
   /* Tighter view padding on small screens */
-  .view-header{padding:12px 14px 10px}
+  .view-header{padding:12px 8px 10px}
   .view-title{font-size:18px}
-  .view-body{padding:12px 14px}
+  .view-body{padding:12px 8px}
   /* Queue tiles: tighter grid on narrow screens (cover stays full-width). */
-  .queue-list{padding:12px 14px;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:9px}
+  .queue-list{padding:12px 8px;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:9px}
   .qi{padding:0}
   .qi-art{width:100%}
   /* Player: above the tab bar, full width */
