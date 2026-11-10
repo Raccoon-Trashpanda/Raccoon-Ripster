@@ -484,7 +484,8 @@
 
   // Голос — только владельцу. guest-mode приходит асинхронно (после session-info),
   // уже ПОСЛЕ создания кнопки — поэтому следим за классом body и сносим кнопку/
-  // оверлей ассистента, если стали гостем (+ глушим wake).
+  // оверлей ассистента, если стали гостем (+ глушим wake). Держим в своём файле,
+  // чтобы не трогать guest_admin.js (занят другой задачей).
   function _killVoiceForGuest() {
     if (!(document.body.classList.contains('guest-mode') || (window.S && window.S.guestMode))) return;
     ['rip-voice-btn', 'rip-voice-pop', 'rip-voice-overlay',

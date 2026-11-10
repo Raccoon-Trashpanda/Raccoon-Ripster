@@ -100,6 +100,7 @@
     // времени ещё и правильнее: mediump «замерзает» на долго открытой странице.
     "precision highp float;",
     "uniform vec3 uTintA; uniform vec3 uTintB; uniform float uGlow; uniform float uTime;",
+    "uniform float uLight;",   // 0 — тёмная страница (неон: формула прежняя), 1 — светлая бумага
     "varying vec3 vColor; varying float vAlpha; varying float vAmp;",
     "void main(){",
     "  vec2 uv = gl_PointCoord*2.0 - 1.0;",
@@ -109,9 +110,20 @@
     "  float halo = exp(-d*0.9)*0.35;",
     "  float shimmer = 0.5 + 0.5*sin(uTime*3.0 + d*8.0 + vColor.r*12.0);",
     "  vec3 tint = mix(uTintA, uTintB, shimmer*0.65 + vAmp*0.2);",
-    "  vec3 col = mix(vColor, vColor*tint*1.35, 0.72);",
+    // Светлый интерфейс (26.10, white editorial): частицы берут цвета экрана, а там в основном
+    // чернила, серый текст и белые кнопки. Тёмное, умноженное на палитру, остаётся тёмным —
+    // туча выходила грязно-бирюзовой. Поэтому НА СВЕТЛОЙ странице «бесцветные» частицы (малая
+    // насыщенность) берут цвет палитры состояния; цветные (обложки, акцент) остаются своими.
+    // На тёмной странице uLight = 0 — ровно прежняя формула, неон не меняется.
+    "  float mx = max(max(vColor.r, vColor.g), vColor.b);",
+    "  float mn = min(min(vColor.r, vColor.g), vColor.b);",
+    "  float dull = (1.0 - smoothstep(0.10, 0.30, mx - mn)) * uLight;",
+    "  float luma = dot(vColor, vec3(0.2126, 0.7152, 0.0722));",
+    "  vec3 dullCol = tint*(0.55 + 0.45*luma);",          // разница чернила/бумага остаётся фактурой
+    "  vec3 src = mix(vColor, dullCol, dull*0.92);",
+    "  vec3 col = mix(src, src*tint*1.35, 0.72*(1.0 - dull));",   // палитру не возводим в квадрат
     "  col += tint*(0.15 + vAmp*0.35)*core;",
-    "  float alpha = (core + halo)*vAlpha*uGlow;",
+    "  float alpha = (core + halo)*vAlpha*uGlow*(1.0 - 0.3*dull);",   // светлая туча — объёмом, не заливкой
     "  alpha = min(alpha, 1.0);",
     "  gl_FragColor = vec4(col*alpha, alpha);",
     "}"
@@ -177,7 +189,7 @@
       uSpeed: u("uSpeed"), uBaseR: u("uBaseR"), uAmpR: u("uAmpR"),
       uTurbBase: u("uTurbBase"), uTurbAmp: u("uTurbAmp"), uPointScale: u("uPointScale"),
       uRotZ: u("uRotZ"), uTumble: u("uTumble"),
-      uTintA: u("uTintA"), uTintB: u("uTintB"), uGlow: u("uGlow")
+      uTintA: u("uTintA"), uTintB: u("uTintB"), uGlow: u("uGlow"), uLight: u("uLight")
     };
     bufOrigin = gl.createBuffer(); bufColor = gl.createBuffer(); bufSeed = gl.createBuffer();
     window.addEventListener("resize", resize);
@@ -278,6 +290,21 @@
     var fg = parseRGB(cs.color);
     if (fg && fg.a > 0.35) return [fg.r / 255, fg.g / 255, fg.b / 255];
     return null;
+  }
+
+  // Насколько светлая страница под орбом: 0 — тёмная, 1 — белая бумага. Берём фон body,
+  // если он прозрачный — фон html; оба прозрачные — браузер рисует белый холст.
+  var pageLight = 0;
+  function measurePageLight() {
+    var bg = null;
+    try {
+      var b = parseRGB(getComputedStyle(document.body).backgroundColor);
+      var h = parseRGB(getComputedStyle(document.documentElement).backgroundColor);
+      bg = (b && b.a > 0.1) ? b : (h && h.a > 0.1) ? h : { r: 255, g: 255, b: 255, a: 1 };
+    } catch (e) { return 0; }
+    var lum = (0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b) / 255;
+    var t = Math.max(0, Math.min(1, (lum - 0.35) / 0.40));   // плавно между 0.35 и 0.75
+    return t * t * (3 - 2 * t);
   }
 
   function vivid(c) {   // насыщенность+яркость → вес (приоритет живым цветам)
@@ -415,6 +442,7 @@
     gl.uniform3fv(loc.uTintA, tintA);
     gl.uniform3fv(loc.uTintB, tintB);
     gl.uniform1f(loc.uGlow, GLOW_BASE + ampSmooth * GLOW_AMP);
+    gl.uniform1f(loc.uLight, pageLight);
 
     bind(loc.aOrigin, bufOrigin, 2);
     bind(loc.aColor, bufColor, 3);
@@ -456,6 +484,7 @@
         ensureAura(hostEl);
         if (aura) aura.classList.add("on");
         resize();
+        pageLight = measurePageLight();   // тема могла смениться с прошлого показа
         var got = null;
         try { got = collect(desiredCount()); } catch (e) { console.error("[orb] collect", e); }
         if (!got || got.n < 64) got = _fallbackParticles(desiredCount());  // всегда что-то показываем

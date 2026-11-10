@@ -1089,6 +1089,13 @@ async def _logs_download():
     )
 
 
+# Ранний ответ долгим запросам через туннель (serveo рвёт молчание > ~5.6 с
+# пустым 502). Объявлен ПЕРВЫМ = самый внутренний посредник: заголовки
+# безопасности и кэша внешние ставят уже на его ответ. См. ripster/tunnel_early.py.
+from ripster import tunnel_early as _tunnel_early
+_tunnel_early.install(app)
+
+
 @app.middleware("http")
 async def _no_cache_js(request: Request, call_next):
     response = await call_next(request)
