@@ -368,25 +368,58 @@
     } finally { _busy = false; closeOverlaySoon(endHold); }
   }
 
+  // Ответ голосом на iPhone молчал по двум причинам (10.11.2026):
+  //  1) формат — Ogg Opus Safari не играет; просим то, что браузер умеет (WAV
+  //     играет любой, сервер оборачивает PCM сам);
+  //  2) автоплей — iOS разрешает звук только элементу, который запустили ЖЕСТОМ.
+  //     Ответ приходит после записи и сети, жест к тому времени «остыл», и
+  //     new Audio().play() отклонялся молча. Поэтому один элемент «будим» тихим
+  //     звуком прямо в тапе по микрофону (_ttsUnlock) и им же говорим потом.
+  var _ttsEl = null;
+  var _SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+  function _ttsAudio() { if (!_ttsEl) { _ttsEl = new Audio(); _ttsEl.preload = 'auto'; } return _ttsEl; }
+  function _ttsUnlock() {
+    try { var a = _ttsAudio(); a.src = _SILENT_WAV; var p = a.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+  }
+  function _ttsFmt() {
+    try {
+      var ok = _ttsAudio().canPlayType('audio/ogg; codecs="opus"');
+      return ok ? 'audio/opus' : 'audio/wav';
+    } catch (e) { return 'audio/wav'; }
+  }
+
   async function speak(text) {
     try {
       var r = await fetch('/api/voice/speak', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: text, lang: lang() })
+        body: JSON.stringify({ text: text, lang: lang(), fmt: _ttsFmt() })
       });
       if (!r.ok) return;                 // premium/unavailable — молча, текст уже показан
       var ct = r.headers.get('content-type') || '';
       if (ct.indexOf('audio') !== 0) return;
       var blob = await r.blob();
       var url = URL.createObjectURL(blob);
-      var a = new Audio(url);
-      a.onended = function () { URL.revokeObjectURL(url); };
-      await a.play().catch(function () { URL.revokeObjectURL(url); });
+      var a = _ttsAudio();
+      await new Promise(function (resolve) {
+        var fin = false, guard = null;
+        var done = function () {
+          if (fin) return; fin = true; clearTimeout(guard);
+          a.onended = a.onerror = null; URL.revokeObjectURL(url); resolve();
+        };
+        // Страховка: «ended» может не прийти (вкладку свернули, звук перехватили) —
+        // без неё _busy остался бы true и микрофон перестал бы отвечать.
+        guard = setTimeout(done, 30000);
+        a.onended = done; a.onerror = done;
+        a.src = url;
+        var p = a.play();
+        if (p && p.catch) p.catch(done);
+      });
     } catch (e) {}
   }
 
   function onToggle() {
     if (_busy) return;
+    _ttsUnlock();                        // жест пользователя: будим звук для ответа (iOS)
     if (_rec) { stopRec(); } else { startRec(); }
   }
 

@@ -67,6 +67,19 @@ _TTS_MIME = {"audio/opus": "audio/ogg", "audio/ogg": "audio/ogg",
              "audio/mpeg": "audio/mpeg", "audio/mp3": "audio/mpeg",
              "audio/wav": "audio/wav", "audio/x-wav": "audio/wav"}
 
+_WAV_RATE = 24000   # речь: 24 кГц моно 16 бит — ~48 КБ/с, разборчиво
+
+
+def _pcm_to_wav(pcm: bytes, rate: int, channels: int = 1, bits: int = 16) -> bytes:
+    """Сырой PCM s16le → WAV (RIFF): единственный формат, который играет любой браузер."""
+    import struct
+    if len(pcm) % 2:
+        pcm = pcm[:-1]
+    block = channels * bits // 8
+    return (b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVE"
+            + b"fmt " + struct.pack("<IHHIIHH", 16, 1, channels, rate, rate * block, block, bits)
+            + b"data" + struct.pack("<I", len(pcm)) + pcm)
+
 
 def install(app, ctx) -> None:
     _s.update({"config": getattr(ctx, "config", None) or {},
@@ -384,9 +397,16 @@ async def voice_speak(body: dict, request: Request):
         return Response(status_code=503, media_type="application/json",
                         content=b'{"ok":false,"unavailable":true}')
 
+    # WAV просит браузер, который не играет Ogg Opus (Safari на iPhone): синтез
+    # отдаёт только ogg/сырой PCM, поэтому берём PCM и оборачиваем заголовком
+    # RIFF здесь. Раньше «audio/mpeg»/«audio/wav» молча приходили тем же ogg с
+    # чужим content-type, и iPhone не говорил вовсе (10.11.2026).
+    want_wav = fmt in ("audio/wav", "audio/x-wav")
+    layer_fmt = f"audio/x-pcm;bit=16;rate={_WAV_RATE}" if want_wav else fmt
+
     # Голос не хардкодим: если клиент не указал — пусть слой подставит свой
     # дефолт сам (имя голоса — деталь провайдера, в отслеживаемом коде её нет).
-    kw = {"config": cfg, "lang": lang, "fmt": fmt}
+    kw = {"config": cfg, "lang": lang, "fmt": layer_fmt}
     if voice:
         kw["voice"] = voice
     try:
@@ -397,6 +417,8 @@ async def voice_speak(body: dict, request: Request):
     if not audio:
         return Response(status_code=502, media_type="application/json",
                         content=b'{"ok":false,"error":"empty_audio"}')
+    if want_wav:
+        return Response(content=_pcm_to_wav(bytes(audio), _WAV_RATE), media_type="audio/wav")
     return Response(content=bytes(audio), media_type=_TTS_MIME.get(fmt, "audio/ogg"))
 
 

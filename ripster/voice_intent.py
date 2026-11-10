@@ -576,10 +576,45 @@ def _strip_entities(text: str) -> str:
     return t
 
 
+# Короткий разговор. «Привет» раньше падал в «Не понял команду. Скажи, например:
+# скачай альбом…» (владелец, 10.11.2026: «не может понять даже команду привет»).
+# Приветствие в НАЧАЛЕ команды («привет, включи Burial») срезается, и команда
+# разбирается как обычно; одно приветствие без команды — ответ голосом.
+_GREET = re.compile(
+    r"^\s*(?:привет\w*|приве|здравствуй\w*|здрасьте|здорово|хай|хеллоу|салют|ку"
+    r"|добр(?:ый|ое|ого)\s+(?:день|утро|утра|вечер|вечера|ночи)"
+    r"|hello|hi|hey|good\s+(?:morning|evening|afternoon))\b[\s,!.]*", re.I)
+_SMALLTALK: list[tuple[str, str]] = [
+    (r"^\s*(?:спасибо|спс|благодарю|thanks|thank\s+you)\b", "thanks"),
+    (r"^\s*(?:как\s+(?:дела|ты|жизнь|поживаешь)|how\s+are\s+you)\b", "how_are_you"),
+    (r"^\s*(?:кто\s+ты|что\s+ты\s+(?:умеешь|можешь)|что\s+умеешь|что\s+можешь"
+     r"|помощь|помоги|help|what\s+can\s+you\s+do)\b", "help"),
+]
+
+
+_SMALLTALK_SAY = {
+    "greet": "Привет! Я Рипстер. Скажи, что включить или скачать.",
+    "thanks": "Пожалуйста!",
+    "how_are_you": "Всё отлично, качаю музыку. Что включить?",
+    "help": ("Я умею включать и скачивать музыку, искать релизы, показывать текст "
+             "песни и управлять очередью. Например: «включи Burial» или "
+             "«скачай альбом Moderat в FLAC»."),
+}
+
+
 def _parse_one(fragment: str) -> Intent:
     raw = fragment.strip()
     text = _WAKE.sub("", raw)
+    m = _GREET.match(text)
+    if m:
+        rest = text[m.end():].strip(" ,!.?")
+        if not rest:
+            return Intent(action="smalltalk", query="greet", raw=raw)
+        text = rest                       # «привет, включи …» → разбираем команду
     low = text.lower()
+    for rx, kind in _SMALLTALK:
+        if re.search(rx, low) and len(low.split()) <= 5:
+            return Intent(action="smalltalk", query=kind, raw=raw)
 
     # 1) команды управления (без поиска)
     for rx, action in _CONTROL_PATTERNS:
@@ -791,6 +826,10 @@ async def execute(intent: Intent, base_url: str = "http://127.0.0.1:7799",
 
     headers = {"Cookie": cookie} if cookie else {}
     a = intent.action
+
+    if a == "smalltalk":
+        return Reply(True, _SMALLTALK_SAY.get(intent.query, _SMALLTALK_SAY["greet"]),
+                     {"smalltalk": intent.query})
 
     # Таймер отсчитывает КЛИЕНТ (у сервера нет пуша на устройство) — честно
     # отдаём длительность, страница/часы сами заведут отсчёт и оповестят.
