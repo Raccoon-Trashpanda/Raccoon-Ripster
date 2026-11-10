@@ -779,12 +779,18 @@ async function retryTask(id) {
 }
 
 async function clearDone() {
-  // Task 064: use the new /api/queue/tidy endpoint with kinds=["done"].
-  // Only removes fully done tasks; partial/guest-undelivered/pinned stay.
-  var doneCount = S.queue.filter(function(t) { return t.status === 'done'; }).length;
-  if (!doneCount) { toast(t('cd.no_done'), 'var(--muted)'); return; }
+  // Clears ALL finished cards — done + error + cancelled (pinned, partial and
+  // guest-undelivered cards stay; the server enforces those). Pressing this means
+  // "remove the finished cards", errors included — the AUTO-tidy timer still never
+  // deletes the owner's error cards on its own. Guests tidy only their OWN cards
+  // (server filters by session), so their list can't grow forever either.
+  var TERM = ['done', 'error', 'cancelled'];
+  var finCount = S.queue.filter(function(t) {
+    return TERM.indexOf(t.status) >= 0 && !t._pinned && !t.pinned;
+  }).length;
+  if (!finCount) { toast(t('cd.no_done'), 'var(--muted)'); return; }
   try {
-    var res = await api('POST', '/api/queue/tidy', {kinds: ['done']});
+    var res = await api('POST', '/api/queue/tidy', {kinds: TERM});
     var n = (res.removed || []).length;
     if (n) {
       toast(t('cd.removed_c') + n, 'var(--green)');
@@ -792,7 +798,7 @@ async function clearDone() {
       toast(t('cd.no_done'), 'var(--muted)');
     }
   } catch(e) {
-    toast(ti('cd.remove_fail', {n: doneCount}), 'var(--orange)');
+    toast(ti('cd.remove_fail', {n: finCount}), 'var(--orange)');
   }
 }
 

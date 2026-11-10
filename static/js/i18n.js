@@ -384,7 +384,7 @@ var LANG = {
     'q.url_ph':'Вставь ссылку — Apple Music, Qobuz, Deezer, Tidal, Spotify, Beatport…',
     'q.add':'+ Добавить',
     'q.empty_html':'Очередь пуста<br>Вставь ссылку выше или найди в разделе Поиск',
-    'q.clear_done':'Убрать готовые','q.clear_done_title':'Убрать завершённые',
+    'q.clear_done':'Убрать завершённые','q.clear_done_title':'Убрать завершённые (вкл. ошибки)',
     'q.dl_zip':'📦 ZIP',
     // Settings tabs
     'v.settings':'Настройки','st.general':'Общие',
@@ -1570,7 +1570,7 @@ var LANG = {
     'cd.enter_mask':'Введи маску',
     'cd.rename_c':'Переименование: ',
     'cd.in_queue':'Уже в очереди',
-    'cd.no_done':'Нет готовых задач для очистки',
+    'cd.no_done':'Нет завершённых задач для очистки',
     'w.enter_2fa':'Введи 6-значный код',
     'w.code_sent':'✓ Код отправлен — wrapper завершает вход…',
     'w.nondocker':'Non-docker режим — pull не нужен',
@@ -3081,7 +3081,7 @@ var LANG = {
     'q.url_ph':'Paste a link — Apple Music, Qobuz, Deezer, Tidal, Spotify, Beatport…',
     'q.add':'+ Add',
     'q.empty_html':'Queue is empty<br>Paste a link above or search',
-    'q.clear_done':'Clear done','q.clear_done_title':'Remove completed tasks',
+    'q.clear_done':'Clear finished','q.clear_done_title':'Remove finished tasks (incl. errors)',
     'q.dl_zip':'📦 ZIP',
     // Settings tabs
     'v.settings':'Settings','st.general':'General',

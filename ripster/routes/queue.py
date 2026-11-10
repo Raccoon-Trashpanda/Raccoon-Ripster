@@ -5,6 +5,7 @@ Queue management routes.
   POST   /api/queue/add
   DELETE /api/queue/{task_id}
   POST   /api/queue/clear
+  POST   /api/queue/tidy
   POST   /api/queue/start
   POST   /api/queue/pause
   POST   /api/queue/stop
@@ -557,6 +558,42 @@ async def clear_queue(request: Request):
     if _broadcast:
         await _broadcast({"type": "queue_update", "queue": _queue_snapshot()})
     return {"ok": True}
+
+
+@router.post("/api/queue/tidy")
+async def tidy_queue(body: dict, request: Request):
+    """Remove finished tasks (done/error/cancelled) — the «Clear finished» button.
+
+    Uses tidy_candidates(), the same rules as core: pinned, partial and
+    done-but-undelivered guest cards stay. A guest session tidies only its own
+    cards; the owner tidies the whole queue.
+
+    Body: kinds ["done"|"error"|"cancelled"] (omitted = all terminal),
+          task_ids […] (optional), dry_run bool.
+    Returns: {ok, removed: [id], kept: [{id, reason}]}
+    """
+    from ripster.queue_tidy import tidy_candidates
+
+    sid = _guest_session_id(request)
+    kinds_raw = body.get("kinds")
+    kinds = list(kinds_raw) if kinds_raw else None
+    explicit_ids = body.get("task_ids")
+    dry_run = bool(body.get("dry_run"))
+
+    pool = [t for t in _queue if t.get("session_id") == sid] if sid else list(_queue)
+    if explicit_ids:
+        id_set = set(str(tid) for tid in explicit_ids)
+        pool = [t for t in pool if t.get("id") in id_set]
+    removed, kept = tidy_candidates(pool, kinds)
+
+    removed_ids = [t.get("id", "") for t in removed]
+    if not dry_run and removed_ids:
+        remove_set = set(removed_ids)
+        _queue[:] = [t for t in _queue if t.get("id") not in remove_set]
+        if _broadcast:
+            await _broadcast({"type": "queue_update", "queue": _queue_snapshot()})
+
+    return {"ok": True, "removed": removed_ids, "kept": kept}
 
 
 @router.post("/api/queue/start")
