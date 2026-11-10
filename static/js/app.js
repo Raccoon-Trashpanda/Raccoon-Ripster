@@ -715,7 +715,19 @@ function handleMessage(msg) {
 // КОНЕЧНО — в этом весь смысл.
 var API_TIMEOUT_MS = 90000;
 
+// Долгий GET через туннель сервер досчитывает фоном и отвечает {pending:true}
+// (ripster/tunnel_early.py: у serveo предел ~10.8 с на весь ответ). Повтор
+// через пару секунд забирает готовый результат из кэша сервера — делаем его
+// здесь, ЦЕНТРАЛЬНО, чтобы ни одно место не показало «ошибку», которой нет.
 async function api(method, path, body, timeoutMs) {
+  let data = await _apiOnce(method, path, body, timeoutMs);
+  for (let i = 0; i < 4 && method === 'GET' && data && data.pending; i++) {
+    await new Promise(res => setTimeout(res, 2500));
+    data = await _apiOnce(method, path, body, timeoutMs);
+  }
+  return data;
+}
+async function _apiOnce(method, path, body, timeoutMs) {
   const opts = { method, headers:{'Content-Type':'application/json'} };
   if(body) opts.body = JSON.stringify(body);
 

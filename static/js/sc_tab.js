@@ -1559,11 +1559,21 @@ async function _radarLoadReleases(force = false) {
   _radarStatusLine();
   if (hasPrev) _applyRelFilter(false);   // прежняя лента остаётся видимой, пока идёт новый обход
 
+  // Через туннель долгий источник сервер досчитывает фоном и отвечает
+  // {pending:true} (ripster/tunnel_early.py) — повторяем, пока не придёт итог.
+  const _fetchSrc = async (url) => {
+    let d = await fetch(url).then(r => r.json());
+    for (let i = 0; i < 6 && d && d.pending && _radarScan === scan; i++) {
+      await new Promise(res => setTimeout(res, 3000));
+      d = await fetch(url).then(r => r.json());
+    }
+    return d;
+  };
   reqs.forEach(([name, url]) => {
     // Ответы ПРЕЖНЕГО обхода в новый не засчитываем: при двух запусках подряд
     // (открытие вкладки + смена периода) счётчик уходил в «10/5», а строка
     // «идём по источникам» и «загружаю» оставались висеть над готовой лентой.
-    fetch(url).then(r => r.json()).then(d => {
+    _fetchSrc(url).then(d => {
       if (_radarScan !== scan) return;
       _radarMerge(name, d?.releases, (!d?.ok && (d?.error || d?.error_key)) || '');
     }).catch(e => { if (_radarScan === scan) _radarMerge(name, [], String(e && e.message || e)); });
