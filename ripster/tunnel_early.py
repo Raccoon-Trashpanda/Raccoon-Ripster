@@ -31,7 +31,8 @@ import time
 EARLY_PATHS = ("/api/releases/", "/api/spotify/releases", "/api/search")
 EARLY_AFTER_S = 3.0      # ответ быстрее — отдаём как есть, со своим статусом
 TICK_S = 2.0             # пробел раз в 2 с — первый байт до предела 5.6 с
-BUDGET_S = 9.0           # весь ответ — до предела ~10.8 с с запасом
+BUDGET_S = 7.5           # весь ответ — до предела ~10.8 с: запас на дорогу туннеля (~1 с)
+                         # и на последний тик (10.11: 9 с давали обрыв на 11.4)
 FRESH_S = 600.0          # результат годен для повтора/обычного запроса 10 мин
 FRESH_FORCE_S = 90.0     # для force=1 — только совсем свежий (повтор того же)
 _CACHE_MAX = 200
@@ -128,9 +129,12 @@ def install(app) -> None:
         t0 = time.monotonic()
 
         async def _body():
-            while not task.done() and time.monotonic() - t0 < BUDGET_S - EARLY_AFTER_S:
+            while not task.done():
+                left = (BUDGET_S - EARLY_AFTER_S) - (time.monotonic() - t0)
+                if left <= 0:
+                    break
                 yield b" "
-                await asyncio.wait({asyncio.shield(task)}, timeout=TICK_S)
+                await asyncio.wait({asyncio.shield(task)}, timeout=min(TICK_S, left))
             if task.done():
                 try:
                     yield task.result()[2]
