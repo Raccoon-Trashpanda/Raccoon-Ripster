@@ -2601,6 +2601,10 @@ body:has(#fullscreen-player.open) #rip-voice-btn{ display:none !important; }
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #pp-queue .pq-chap.on .pq-chap-l{color:var(--text);font-weight:600}
 #pp-queue .pq-chap.on .pq-chap-t{color:var(--red)}
+/* Эфир вне очереди (BBC): треки микса — сам список, без отступа «под строкой». */
+#pp-queue .pq-mix-head{padding:8px 14px 6px;font-size:12px;font-weight:600;color:var(--text);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-bottom:1px solid rgba(255,255,255,.06)}
+#pp-queue .pq-list > .pq-chaps:only-child{padding:4px 0 8px 14px;border-bottom:0}
 
 /* Дискография в тон артиста: полоса сверху (акцент) и мягкий ореол
    (приглушённое свечение). Фон не красим — под ним весь текст страницы. */

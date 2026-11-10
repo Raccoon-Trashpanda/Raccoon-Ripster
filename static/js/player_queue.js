@@ -177,6 +177,22 @@ function _ppRenderQueue(create) {
   // «непустостью» означало бы показать её только тем, кто в ней не нуждается.
   const folderBtn = `<button class="pq-folder" onclick="ppAddFolderFromNativePicker()"
       title="${t('dnd.pick_title')}">${t('dnd.pick_btn')}</button>`;
+  // Эфир/микс вне очереди (BBC: bbcPlay обнуляет Preview.queue и играет своим
+  // <audio>). Очередь пуста, но треки микса известны — метки на шкале уже стоят.
+  // Раньше панель отвечала «Очередь пуста», и владелец видел риски на шкале и
+  // пустой «Трек-лист» (10.11.2026, Essential Mix). Показываем треки микса.
+  const _chOnly = !q.length && (typeof Preview !== 'undefined') && (Preview._chapters || []).length;
+  if (_chOnly) {
+    const head = (typeof BBC !== 'undefined' && Preview.mode === 'bbc' && BBC.title)
+      ? (BBC.artist ? `${BBC.title} — ${BBC.artist}` : BBC.title) : '';
+    box.innerHTML = `<div class="pq-head"><span>${esc(ti('pq.title_n', {n: Preview._chapters.length}))}</span>
+        <span class="pq-head-btns">
+        <button class="pq-x" onclick="togglePlayerQueue()" aria-label="${t('pq.close')}">×</button></span></div>
+      ${head ? `<div class="pq-mix-head">${esc(head)}</div>` : ''}
+      <div class="pq-list">${_pqChapters()}</div>`;
+    _pqRendered();
+    return;
+  }
   if (!q.length) {
     box.innerHTML = `<div class="pq-head"><span>${t('pq.title')}</span>
         <span class="pq-head-btns">${folderBtn}
