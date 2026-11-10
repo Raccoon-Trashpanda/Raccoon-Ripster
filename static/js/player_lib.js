@@ -1005,7 +1005,7 @@ async function uploadToCloud(taskId, btn) {
       alert(t('lib.upload_error') + (res.detail || res.error || JSON.stringify(res)));
     }
   } catch(e) {
-    if (btn) { btn.textContent = '☁'; btn.disabled = false; }
+    if (btn) { btn.innerHTML = (window.RP_QI_ICO && RP_QI_ICO.link) || '🔗'; btn.disabled = false; }
     alert(t('ui.err_pfx') + e);
   }
 }

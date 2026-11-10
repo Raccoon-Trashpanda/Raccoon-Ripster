@@ -633,6 +633,14 @@ function _fmtSchedFor(iso) {
   return sameDay ? hm : `${String(d.getDate()).padStart(2,'0')}.${String(d.getMonth()+1).padStart(2,'0')} ${hm}`;
 }
 
+// Значки кнопок карточки очереди — свои SVG, а не символы ⬇ 🔗 🎯: на iPhone
+// они рисовались цветными эмодзи-плитками («кнопки кривые», 10.11.2026) — тот
+// же класс, что глифы мини-плеера 09.11. Цвет — currentColor (= --c кнопки).
+var RP_QI_ICO = window.RP_QI_ICO || (window.RP_QI_ICO = {
+  dl: '<svg class="qi-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v11M7 11l5 5 5-5M5.5 19.5h13"/></svg>',
+  link: '<svg class="qi-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1.2 1.2"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1.2-1.2"/></svg>',
+  target: '<svg class="qi-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".9" fill="currentColor"/></svg>',
+});
 function buildQueueItem(task) {
   // Kick off a quality-list fetch for this engine so the badge updates
   // automatically on the next render pass.
@@ -683,8 +691,8 @@ function buildQueueItem(task) {
   const _showBar  = task.status==='running' || task.status==='queued';
   const _st       = _qiStatusChip(task);
   const _acts =
-    (task.service==='spotify' ? `<button class="dl-action-btn" onclick="isrcUpgrade('${task.id}')" title="🎯 ${t('q.isrc_upgrade')}" style="--c:#c084f5">🎯</button>` : '') +
-    (task.status==='done' ? `<button class="dl-action-btn dl-cloud-btn" onclick="uploadToCloud('${task.id}',this)" title="${t('q.gofile')}" style="--c:#f0a050">🔗${(task._dl_gofile||0)>0?`<span class="dl-cnt">${task._dl_gofile}</span>`:''}</button>` : '') +
+    (task.service==='spotify' ? `<button class="dl-action-btn" onclick="isrcUpgrade('${task.id}')" title="🎯 ${t('q.isrc_upgrade')}" style="--c:#c084f5">${RP_QI_ICO.target}</button>` : '') +
+    (task.status==='done' ? `<button class="dl-action-btn dl-cloud-btn" onclick="uploadToCloud('${task.id}',this)" title="${t('q.gofile')}" style="--c:#f0a050">${RP_QI_ICO.link}${(task._dl_gofile||0)>0?`<span class="dl-cnt">${task._dl_gofile}</span>`:''}</button>` : '') +
     ((task.status==='error'||task.status==='cancelled'||_partial) ? `<button class="dl-action-btn" onclick="retryTask('${task.id}')" title="↺ ${t('q.retry_missing')}" style="--c:#ffd60a">↺</button>` : '');
 
   // Кнопки действий (qi-actions) идут справа от строки, у крестика: владелец

@@ -841,6 +841,7 @@ button:focus-visible{ outline: 2px solid rgba(192,132,160,.55); outline-offset: 
   transition:transform .15s,box-shadow .15s,border-color .15s;
 }
 .qi-actions .dl-action-btn:has(.dl-cnt){width:auto;min-width:32px;padding:0 8px;font-size:12.5px}
+.dl-action-btn .qi-ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
 .dl-cnt{background:rgba(255,255,255,.15);border-radius:8px;padding:0 5px;font-size:10px;font-weight:700;min-width:14px;text-align:center}
 /* Shine-on-hover reuses the same cursor-following .fx-glow used by the sidebar
    nav tabs (fx_ui.js tags these via SEL) instead of a separate sweep animation
@@ -1305,6 +1306,9 @@ img[data-cover].loaded{
   .queue-list{padding:12px 8px;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:9px}
   .qi{padding:0}
   .qi-art{width:100%}
+  /* Строка состояния (качество · 13/13 · готово · ☰ 13) на телефоне не влезала
+     и уезжала ПОД кнопки ⬇/🔗 справа — «кнопки кривые» (10.11.2026). Переносим. */
+  .qi-l2{flex-wrap:wrap;row-gap:5px}
   /* Player: above the tab bar, full width */
   #preview-player{left:0!important;bottom:56px!important}
   /* Тот же X-сдвиг на мобильной раскладке (правило выше transform не касается). */
