@@ -13,11 +13,11 @@
   overflow:hidden;
   transition:border-color .15s,box-shadow .22s ease;
   content-visibility:auto;
-  contain-intrinsic-size:auto 300px;
+  contain-intrinsic-size:auto 272px;
   display:flex;flex-direction:column;height:100%;
   box-sizing:border-box;
 }
-.rel-card-mix{contain-intrinsic-size:auto 280px}
+.rel-card-mix{contain-intrinsic-size:auto 262px}
 .rel-card:hover{border-color:var(--svc-clr)}
 
 /* «Новое» — зелёное свечение. */
@@ -162,27 +162,107 @@
   background:transparent;
 }
 
-/* ── Ряд действий ───────────────────────────────────────────────────────────
-   Сетка равных колонок: перенос невозможен по построению. */
-.rel-act-row{
-  display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);
-  gap:5px;margin-top:5px;
-}
-.rel-act-row > *{
-  min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
-  display:flex;align-items:center;justify-content:center;
-  padding:5px 2px;box-sizing:border-box;
-}
-.rel-act-btn{
+/* ── Главное действие + «ещё» ───────────────────────────────────────────────
+   На виду два органа вместо одиннадцати: «Скачать» и три точки. Остальное — в меню. */
+.rel-sub{display:flex;align-items:baseline;gap:6px;margin-top:2px;min-width:0}
+.rel-sub .rel-label{margin-top:0;flex:0 1 auto;min-width:0}
+.rel-sub .rel-label + .rel-meta::before{content:'\00B7';margin-right:6px;opacity:.6}
+.rel-sub .rel-meta{margin-top:0;flex:none;white-space:nowrap}
+.rel-cta{display:flex;gap:6px;margin-top:8px;align-items:stretch}
+.rel-cta .rel-dl-btn{margin-top:0;flex:1 1 auto;min-width:0;padding:6px 8px;font-size:11px}
+.rel-more-btn{
+  flex:none;width:30px;padding:0;display:flex;align-items:center;justify-content:center;
   background:transparent;border:1px solid var(--border);border-radius:7px;
-  font-size:11px;color:var(--muted);cursor:pointer;font-family:var(--font);
-  text-decoration:none;display:flex;align-items:center;justify-content:center;
-  transition:color .12s,border-color .12s;
+  color:var(--muted);cursor:pointer;transition:color .12s,border-color .12s,background .12s;
 }
-.rel-act-btn:hover{color:var(--text);border-color:var(--muted)}
-.rel-act-btn--fav-on{border-color:var(--orange);color:var(--orange)}
-.rel-act-btn--smart{border-color:rgba(255,214,10,.35);color:#ffd60a}
-.rel-act-btn--smart:hover{border-color:rgba(255,214,10,.6)}
+.rel-more-btn svg{width:16px;height:16px;fill:currentColor;display:block}
+.rel-more-btn:hover,.rel-more-btn[aria-expanded="true"]{color:var(--text);border-color:var(--muted);background:var(--surface2)}
+.rel-more-btn:focus-visible,.rel-m-row:focus-visible{outline:2px solid var(--red);outline-offset:1px}
+.rel-badge--fav{
+  display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;
+  background:rgba(0,0,0,.72);color:var(--orange);font-size:11px;line-height:1;
+}
+
+/* Меню лежит внутри карточки; открытая карточка снимает обрезку и встаёт поверх соседей. */
+.rel-card.rel-menu-open{overflow:visible;content-visibility:visible;contain:none;position:relative;z-index:40}
+.rel-card.rel-menu-open .rel-cover-wrap{border-radius:9px 9px 0 0;overflow:hidden}
+.rel-body{position:relative}
+.rel-menu{
+  position:absolute;z-index:41;left:6px;top:calc(100% - 4px);width:236px;max-width:calc(100vw - 24px);
+  padding:5px;border-radius:12px;background:var(--surface2);border:1px solid var(--border2,var(--border));
+  box-shadow:0 14px 40px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);
+  display:flex;flex-direction:column;gap:1px;
+  transform-origin:14px 0;animation:rel-menu-in .16s cubic-bezier(.2,1.1,.4,1);
+}
+.rel-menu[hidden]{display:none}
+.rel-menu--up{top:auto;bottom:44px;transform-origin:14px 100%}
+.rel-menu--right{left:auto;right:6px}
+@keyframes rel-menu-in{from{opacity:0;transform:scale(.96) translateY(-4px)}to{opacity:1;transform:none}}
+.rel-m-row{
+  display:flex;align-items:center;gap:9px;width:100%;box-sizing:border-box;min-height:30px;
+  padding:5px 9px;border:0!important;border-radius:8px!important;background:none;box-shadow:none!important;
+  justify-content:flex-start;text-align:left;text-decoration:none;text-transform:none;letter-spacing:0;
+  font:500 12px/1.25 var(--font);color:var(--text);cursor:pointer;
+}
+.rel-m-row::before{content:attr(data-ic);flex:none;width:16px;text-align:center;color:var(--muted);font-size:12px}
+.rel-m-row:hover{background:color-mix(in srgb,var(--text) 9%,transparent)}
+.rel-m-row:disabled{opacity:.6;cursor:default}
+.rel-m-row--smart::before{color:#ffd60a}
+.rel-m-row--fav-on::before{color:var(--orange)}
+/* Строка-обёртка для готовых кнопок чужих модулей (♡ слежение, «не мой артист»). */
+.rel-m-row--wrap::before{content:none}
+.rel-m-row--wrap > button{
+  flex:none;width:16px;height:18px;padding:0!important;border:0!important;background:none!important;
+  font-size:12px!important;line-height:1;cursor:pointer;transform:none!important;
+}
+.rel-m-sep{height:1px;margin:4px 6px;background:var(--border)}
+.rel-menu .rel-avail{margin:0;font-size:11px}
+.rel-menu .rel-avail > :not(.rel-m-row){margin-left:34px}
+.rel-menu .rel-avail > div{padding-top:4px}
+.rel-menu .rel-avail > span{display:block;padding:6px 9px 6px 0}
+.rel-m-field{display:flex;align-items:center;gap:9px;padding:4px 9px;font:500 11px/1.2 var(--font);color:var(--muted)}
+.rel-m-field .rel-q-select{margin-top:0;flex:1;min-width:0;padding:4px 6px;font-size:11px;color:var(--text)}
+.rel-menu .rel-lyrics-toggle{margin:0;padding:6px 9px;font-size:11px}
+
+/* ── Шапка радара: две строки вместо шести ─────────────────────────────────── */
+.rel-page{padding:0 16px 14px}
+.rel-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0 8px}
+.rel-bar--filters{margin:0 0 10px}
+.rel-bar-title{font-size:15px;font-weight:800;color:var(--text);letter-spacing:-.2px;margin-right:4px}
+.rel-bar-grow{flex:1 1 0;min-width:8px}
+#rel-src-toggles{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0!important}
+.rel-ctl{
+  height:30px;box-sizing:border-box;padding:0 10px;background:var(--surface);border:1px solid var(--border);
+  border-radius:8px;font:500 12px/1 var(--font);color:var(--text);outline:none;
+}
+select.rel-ctl{cursor:pointer;width:auto;flex:0 0 auto;padding-right:6px;color:var(--muted)}
+input.rel-ctl{flex:0 1 210px;width:210px;min-width:110px}
+.rel-ctl:focus-visible{border-color:var(--red)}
+button.rel-ctl{cursor:pointer;font-weight:700;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+button.rel-ctl:hover{border-color:var(--muted)}
+button.rel-ctl:disabled{opacity:.55;cursor:default}
+button.rel-ctl--icon{width:30px;padding:0;justify-content:center;color:var(--muted)}
+button.rel-ctl--icon svg{width:16px;height:16px;fill:currentColor}
+button.rel-ctl--icon[aria-expanded="true"]{color:var(--text);border-color:var(--muted);background:var(--surface2)}
+#rel-view-chips,#rel-type-chips{display:flex;gap:5px;flex-wrap:wrap}
+#rel-type-chips{padding-left:8px;border-left:1px solid var(--border)}
+.rel-tools-wrap{position:relative}
+.rel-tools{
+  position:absolute;z-index:60;right:0;top:calc(100% + 6px);width:320px;max-width:calc(100vw - 24px);
+  padding:8px;border-radius:14px;background:var(--surface2);border:1px solid var(--border2,var(--border));
+  box-shadow:0 18px 48px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);
+  transform-origin:100% 0;animation:rel-menu-in .16s cubic-bezier(.2,1.1,.4,1);
+}
+.rel-tools[hidden]{display:none}
+.rel-tools--left{right:auto;left:0;transform-origin:0 0}
+.rel-tools-cap{font:700 10px/1 var(--font);letter-spacing:.5px;text-transform:uppercase;color:var(--muted2,var(--muted));padding:8px 9px 6px}
+#rel-active-svcs{display:flex;gap:5px;flex-wrap:wrap;padding:0 9px 6px}
+.rel-tools .rel-m-row{min-height:32px}
+.rel-tools label.rel-m-row input{width:14px;height:14px;margin:0 1px;accent-color:var(--red);cursor:pointer;flex:none}
+.rel-tools label.rel-m-row::before{content:none}
+.rel-tools-how{padding:2px 9px 8px 34px;font:400 11px/1.55 var(--font);color:var(--muted)}
+.rel-tools details > summary{list-style:none}
+.rel-tools details > summary::-webkit-details-marker{display:none}
 
 /* ── Цвет обложки на карточке (кольцо) ──────────────────────────────────────
    Перенесено из main.css: --tint/--tint-glow живут на карточке. */
@@ -229,14 +309,32 @@ html[data-skin="oled"] .rel-card{box-shadow:none}
 html[data-skin="neon"] .rel-dl-btn,
 html[data-skin="console"] .rel-dl-btn,
 html[data-skin="oled"] .rel-dl-btn,
-html[data-skin="neon"] .rel-act-row > *,
-html[data-skin="console"] .rel-act-row > *,
-html[data-skin="oled"] .rel-act-row > *{
+html[data-skin="neon"] .rel-more-btn,
+html[data-skin="console"] .rel-more-btn,
+html[data-skin="oled"] .rel-more-btn{
   border-radius:calc(var(--k-radius-sm)* .7)!important;
 }
 
 /* ── Уменьшенное движение ─────────────────────────────────────────────────── */
 @media (prefers-reduced-motion:reduce){
-  .rel-card,.rel-play,.rel-title,.rel-label,.rel-act-btn{transition:none}
+  .rel-card,.rel-play,.rel-title,.rel-label,.rel-more-btn{transition:none}
+  .rel-menu,.rel-tools{animation:none}
   .rel-live-dot{animation:none}
+}
+
+/* Телефон: шапка радара — заголовок с «сканировать» и «ещё» в одну строку,
+   источники и поиск — каждый своей строкой во всю ширину. */
+@media (max-width:699px){
+  .rel-bar{gap:6px}
+  .rel-bar .rel-bar-grow{display:none}
+  .rel-bar-title{flex:1 1 auto;order:0}
+  #rel-refresh-btn{order:1}
+  .rel-tools-wrap{order:2}
+  #rel-src-toggles{order:5;flex:1 1 100%}
+  input.rel-ctl{order:6;flex:1 1 100%;width:auto}
+  .rel-bar--filters .rel-bar-grow{display:block;flex:1 1 100%;height:0;min-width:0}
+  .rel-bar--filters select.rel-ctl{flex:1 1 40%;min-width:0}
+  .rel-ctl{height:34px}
+  button.rel-ctl--icon{width:34px}
+  .rel-m-row{min-height:38px}
 }

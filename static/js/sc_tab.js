@@ -266,7 +266,7 @@ function markAllRelSeen() {
   for (const r of (_relCache.data || [])) _relSeen.add(_relUID(r));
   if (_relSeen.size > 6000) _relSeen = new Set([..._relSeen].slice(-6000));
   _relSaveJSON(_REL_SEEN_KEY, [..._relSeen]);
-  toast(t('rl.all_seen')+' &nbsp;<button onclick="_relUndoSeen()" style="padding:2px 9px;border-radius:6px;border:1px solid var(--orange);background:transparent;color:var(--orange);font-size:11px;font-weight:700;cursor:pointer;font-family:var(--font)">↩ '+t('rl.undo')+'</button>', 'var(--green)', '', 9000);
+  toastHtml(escapeHtml(t('rl.all_seen'))+' &nbsp;<button onclick="_relUndoSeen()" style="padding:2px 9px;border-radius:6px;border:1px solid var(--orange);background:transparent;color:var(--orange);font-size:11px;font-weight:700;cursor:pointer;font-family:var(--font)">↩ '+t('rl.undo')+'</button>', 'var(--green)', '', 9000);
   _applyRelFilter(false);
 }
 function _relUndoSeen() {
@@ -1560,9 +1560,13 @@ async function _radarLoadReleases(force = false) {
   if (hasPrev) _applyRelFilter(false);   // прежняя лента остаётся видимой, пока идёт новый обход
 
   reqs.forEach(([name, url]) => {
+    // Ответы ПРЕЖНЕГО обхода в новый не засчитываем: при двух запусках подряд
+    // (открытие вкладки + смена периода) счётчик уходил в «10/5», а строка
+    // «идём по источникам» и «загружаю» оставались висеть над готовой лентой.
     fetch(url).then(r => r.json()).then(d => {
+      if (_radarScan !== scan) return;
       _radarMerge(name, d?.releases, (!d?.ok && (d?.error || d?.error_key)) || '');
-    }).catch(e => _radarMerge(name, [], String(e && e.message || e)));
+    }).catch(e => { if (_radarScan === scan) _radarMerge(name, [], String(e && e.message || e)); });
   });
 
   // Зависший источник не оставляет радар в «сканируем» навсегда: по истечении

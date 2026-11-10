@@ -422,7 +422,7 @@ async function ppAddFolderFromNativePicker() {
     _dndProgress('dnd.pick_open', null, false);
     paths = await bridge.pick_folder('');
   } catch (e) {
-    toast(t('dnd.pick_failed') + ': ' + esc(String((e && e.message) || e)), 'var(--red)');
+    toast(t('dnd.pick_failed') + ': ' + String((e && e.message) || e), 'var(--red)');
     _dndState.running = false; _dndProgressDone(); return;
   }
   if (!paths || !paths.length) {           // [] = отменил, null = моста нет
@@ -483,7 +483,7 @@ async function ppAddFolderFromNativePicker() {
     if (refused.length) sub.push(ti('dnd.refused_n', {n: refused.length}) + ' — ' + refused[0].error);
     toast(msg, st.added ? 'var(--green)' : 'var(--muted)', sub.join(' · '), 6500);
   } catch (e) {
-    toast(t('dnd.scan_failed') + ': ' + esc(String((e && e.message) || e)), 'var(--red)');
+    toast(t('dnd.scan_failed') + ': ' + String((e && e.message) || e), 'var(--red)');
   } finally {
     _dndState.running = false;
     _dndState.cancel = null;

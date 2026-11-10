@@ -424,10 +424,10 @@ async function ppDownloadCurrent() {
     } else if (r && r.duplicate) {
       toast(t('st.dl_duplicate'), 'var(--muted)', '', 4000);
     } else {
-      toast(t('st.dl_failed') + ': ' + esc((r && (r.msg || r.detail)) || ''), 'var(--red)');
+      toast(t('st.dl_failed') + ': ' + ((r && (r.msg || r.detail)) || ''), 'var(--red)');
     }
   } catch (e) {
-    toast(t('st.dl_failed') + ': ' + esc(String((e && e.message) || e)), 'var(--red)');
+    toast(t('st.dl_failed') + ': ' + String((e && e.message) || e), 'var(--red)');
   } finally {
     _ppSyncDl(it);
   }

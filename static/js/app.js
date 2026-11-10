@@ -19,6 +19,16 @@ const t = key => {
 // raw key if missing (same as `t`) — callers that need a fallback should check
 // the dict for the key first (see case 'log').
 const ti = (key, params) => { let s = t(key); if (params) for (const k in params) s = s.replaceAll('{'+k+'}', params[k]); return s; };
+// ti() для вставки в HTML: значения параметров экранируются, сама строка перевода —
+// своя разметка (бывает «<b>{name}</b>»). ti() остаётся текстовой: её результат уходит
+// в textContent, toast(), confirm() и esc() у приёмника — экранирование внутри неё
+// показало бы там «&amp;» вместо «&» (аудит 2026-11, S2-F22: перепись вызовов).
+const tiHtml = (key, params) => {
+  if (!params) return t(key);
+  const p = {};
+  for (const k in params) p[k] = escapeHtml(params[k]);
+  return ti(key, p);
+};
 // Множественная форма по числу. В словаре значение — формы через '|':
 //   ru: '{n} трек|{n} трека|{n} треков'   (1 / 2–4 / 5+, включая 11–14)
 //   en: '{n} track|{n} tracks'             (одна / множественная)
@@ -459,6 +469,9 @@ function handleMessage(msg) {
       break;
     }
     case 'watchlist_new_release': {
+      // Заголовок и имя приходят из сервиса (на SoundCloud их задаёт любой
+      // загрузивший): toast() кладёт их ТЕКСТОМ, экранировать здесь не нужно —
+      // второе экранирование показало бы «&amp;» вместо «&» (аудит 2026-11, S2-F22).
       const txt = ti('t.new_release',{r:msg.release || '',a:msg.artist || ''});
       toast(txt, 'var(--green)');
       // Refresh watchlist if open
@@ -1699,26 +1712,63 @@ function _onHelpPopEscape(e){ if(e.key === 'Escape') closeHelpPop(); }
 let toastTimer; // kept for legacy compat
 const _notifTimers = new Map();
 
+// Уведомление. msg и sub — ТЕКСТ: кладутся через textContent, разметка в них
+// показывается как есть и не исполняется. Названия релизов, имена артистов,
+// ошибки сервисов приходят в toast() отовсюду (около 260 вызовов с внешним
+// текстом), и экранировать каждый вызов по отдельности не получилось: так
+// жил zero-click XSS из названия трека SoundCloud (аудит 2026-11, S2-F5/F22).
+// Разметка нужна намеренно (кнопка «вернуть», «продолжить») — toastHtml(),
+// и всё внешнее внутри неё экранирует вызывающий.
 function toast(msg, color='var(--green)', sub='', duration=6000) {
+  return _toastBuild(msg, false, color, sub, duration);
+}
+// Явная разметка в тексте уведомления: только свой HTML, внешнее — через escapeHtml().
+function toastHtml(html, color='var(--green)', sub='', duration=6000) {
+  return _toastBuild(html, true, color, sub, duration);
+}
+function _toastBuild(msg, asHtml, color, sub, duration) {
   const stack = document.getElementById('notif-stack');
   if(!stack) return;
+  // toast(msg, color, 7000): 21 вызов передаёт длительность третьим аргументом.
+  // Раньше число печаталось строкой-подписью «7000», а уведомление жило 6 с
+  // (аудит 2026-11, S7: перепись вызовов toast()).
+  if (typeof sub === 'number') { duration = sub; sub = ''; }
 
   const id = 'n' + Date.now() + Math.random().toString(36).slice(2,6);
   const el = document.createElement('div');
   el.className = 'notif notif-enter';
   el.id = id;
 
-  // Resolve color to a valid CSS value
-  const dotColor = color.startsWith('var(') ? color : color;
+  // Цвет — через style-свойство, а не в строке атрибута: значение не может
+  // закрыть атрибут и дописать свой.
+  const dotColor = String(color || 'var(--green)');
+  const div = (cls) => { const d = document.createElement('div'); d.className = cls; return d; };
 
-  el.innerHTML = `
-    <div class="notif-dot" style="background:${dotColor};color:${dotColor}"></div>
-    <div class="notif-body">
-      <div class="notif-msg">${msg}</div>
-      ${sub ? `<div class="notif-sub">${sub}</div>` : ''}
-      <div class="notif-prog" id="prog-${id}" style="background:${dotColor};width:100%;max-width:100%"></div>
-    </div>
-    <div class="notif-close" onclick="_closeNotif('${id}')">✕</div>`;
+  const dot = div('notif-dot');
+  dot.style.background = dotColor;
+  dot.style.color = dotColor;
+  const body = div('notif-body');
+  const msgEl = div('notif-msg');
+  if (asHtml) msgEl.innerHTML = String(msg ?? '');
+  else msgEl.textContent = String(msg ?? '');
+  body.appendChild(msgEl);
+  if (sub) {
+    const subEl = div('notif-sub');
+    subEl.textContent = String(sub);
+    body.appendChild(subEl);
+  }
+  const progEl = div('notif-prog');
+  progEl.id = 'prog-' + id;
+  progEl.style.background = dotColor;
+  progEl.style.width = '100%';
+  progEl.style.maxWidth = '100%';
+  body.appendChild(progEl);
+  const close = div('notif-close');
+  close.textContent = '✕';
+  close.addEventListener('click', () => _closeNotif(id));
+  el.appendChild(dot);
+  el.appendChild(body);
+  el.appendChild(close);
 
   stack.appendChild(el);
 

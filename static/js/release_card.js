@@ -21,6 +21,7 @@
       var h = _actions[act];
       if (h) h(el, e);
     });
+    _bindMenu();
     document.addEventListener('change', function (e) {
       if (e.target.matches('.rel-q-select')) {
         e.stopPropagation();
@@ -115,7 +116,7 @@
     if (rel && (rel.service === 'bbc' || rel.service === 'soundcloud')) return renderMix(rel, attrs, opts);
 
     var view = (opts && opts.view) || 'all';
-    var dt = rel.date ? new Date(rel.date + 'T00:00:00').toLocaleDateString(_dateLoc(), {day:'numeric',month:'short',year:'numeric'}) : '';
+    var dt = _shortDate(rel.date);
     var head = (typeof relHeadArtist === 'function') ? relHeadArtist(rel) : (rel.alb_artist || rel.artist || '');
     var feat = (typeof relFeaturedArtists === 'function') ? relFeaturedArtists(rel) : [];
     var featCsv = feat.join(', ');
@@ -174,6 +175,7 @@
         '<div class="rel-badge-corner rel-badge-corner--tl"><span class="rel-badge rel-badge--svc">' + escapeHtml((rel.service || '?').toUpperCase()) + '</span></div>' +
         '<div class="rel-badge-corner rel-badge-corner--tr"><span class="rel-badge rel-badge--type" style="--type-clr:' + typeClr + '">' + typeTag + '</span></div>' +
         (isNew ? '<div class="rel-badge-corner rel-badge-corner--bl"><span class="rel-badge--new">' + esc(t('rl.new_badge')) + '</span></div>' : '') +
+        (isFav && !isLive ? '<div class="rel-badge-corner rel-badge-corner--br"><span class="rel-badge--fav" title="' + esc(t('rl.fav_word')) + '">\u2605</span></div>' : '') +
         (isLive ? '<div class="rel-badge-corner rel-badge-corner--br" title="' + esc(t('rl.live_title')) + '"><span class="rel-live-badge"><span class="rel-live-dot"></span>' + esc(t('rl.live_badge')) + '</span></div>' : '') +
       '</div>' +
       '<div class="rel-body">' +
@@ -190,39 +192,48 @@
           ((rel.artist_id && isWatched) ? ' data-act="open-artist" data-service="' + esc(rel.service) + '" data-artist-id="' + esc(rel.artist_id) + '"' : '') +
           '>' + esc(head) + '</div>' +
         (feat.length ? '<div class="rel-featured" title="' + esc(featCsv) + '">\u2728 ' + esc(t('rl.featured')) + ': ' + esc(featCsv) + '</div>' : '') +
-        (rel.label ? '<div class="rel-label' + (rel.via_label ? ' rel-label--via' : '') + '"' +
-          ' data-act="open-label" data-label="' + esc(rel.label) + '"' +
-          ' title="' + esc(rel.label) + ' — ' + esc(t('lbl.open_page')) + '">' +
-          (rel.via_label ? '\uD83C\uDFF7 ' : '') + esc(rel.label) + '</div>' : '') +
-        '<div class="rel-meta">' + dt + (rel.tracks ? ' \u00B7 ' + rel.tracks + ' ' + t('p.trk_abbr') : '') + '</div>' +
+        '<div class="rel-sub">' +
+          (rel.label ? '<span class="rel-label' + (rel.via_label ? ' rel-label--via' : '') + '"' +
+            ' data-act="open-label" data-label="' + esc(rel.label) + '"' +
+            ' title="' + esc(rel.label) + ' — ' + esc(t('lbl.open_page')) + '">' +
+            (rel.via_label ? '🏷 ' : '') + esc(rel.label) + '</span>' : '') +
+          '<span class="rel-meta">' + dt + (rel.tracks ? ' · ' + rel.tracks + ' ' + t('p.trk_abbr') : '') + '</span>' +
+        '</div>' +
         (view === 'hidden' && rel.reason ? '<div class="rel-reason" title="' + esc(rel.reason) + '">' + esc(rel.reason) + '</div>' : '') +
-        qualSelect +
-        lyricsToggle +
-        '<div class="rel-avail"><button class="rel-avail-btn" data-act="check-avail"' +
-          ' data-url="' + esc(rel.url) + '" data-title="' + esc(rel.title) + '" data-artist="' + esc(rel.artist) + '"' +
-          ' title="' + esc(t('rl.avail_hint')) + '">' + esc(t('rl.avail_check')) + '</button></div>' +
-        '<button class="rel-dl-btn" data-act="download"' +
-          ' data-service="' + esc(rel.service) + '" data-url="' + esc(rel.url) + '"' +
-          ' data-title="' + esc(rel.title) + '" data-artist="' + esc(rel.artist) + '">' +
-          esc(t('btn.download')) + '</button>' +
-        '<div class="rel-act-row">' +
-          (canOpen ? '<button data-act="open-release" data-open-fn="' + openFn + '"' +
+        // На виду — одно главное действие и «ещё». Всё остальное (9 органов из 11)
+        // живёт в меню: те же кнопки с теми же data-act, поэтому обработчики и код,
+        // читающий карточку (.rel-q-select, .rel-lyrics-chk), не менялись.
+        '<div class="rel-cta">' +
+          '<button class="rel-dl-btn" data-act="download"' +
+            ' data-service="' + esc(rel.service) + '" data-url="' + esc(rel.url) + '"' +
+            ' data-title="' + esc(rel.title) + '" data-artist="' + esc(rel.artist) + '">' +
+            esc(t('btn.download')) + '</button>' +
+          _moreBtn() +
+        '</div>' +
+        '<div class="rel-menu" role="menu" hidden>' +
+          (canOpen ? '<button role="menuitem" data-ic="☰" data-act="open-release" data-open-fn="' + openFn + '"' +
             ' data-service="' + esc(rel.service) + '" data-album-id="' + esc(rel.id) + '"' +
             (isComp ? ' data-names-csv="' + esc(featCsv) + '"' : '') +
-            ' title="' + esc(t('rl.open_release')) + '" aria-label="' + esc(t('rl.open_release')) + '"' +
-            ' class="rel-act-btn">\u2630</button>' : '') +
-          '<button data-act="smart-download" class="rel-act-btn rel-act-btn--smart"' +
+            ' class="rel-m-row">' + esc(t('rl.m_tracklist')) + '</button>' : '') +
+          '<button role="menuitem" data-ic="⚡" data-act="smart-download" class="rel-m-row rel-m-row--smart"' +
             ' data-url="' + esc(rel.url) + '" data-title="' + esc(rel.title) + '" data-artist="' + esc(rel.artist) + '"' +
-            ' title="' + esc(t('rl.auto_src')) + '">\u26A1</button>' +
-          (typeof afButton === 'function' ? afButton(rel.artist, 'background:transparent;border:1px solid var(--border);border-radius:7px;font-size:11px;cursor:pointer;font-family:var(--font)') : '') +
-          '<button data-act="toggle-fav" data-uid="' + esc(uid) + '"' +
-            ' class="rel-act-btn' + (isFav ? ' rel-act-btn--fav-on' : '') + '"' +
-            ' title="' + esc(isFav ? t('sc2.unfav') : t('sc2.fav')) + '">' + (isFav ? '\u2605' : '\u2606') + '</button>' +
-          '<button data-act="copy-link" data-url="' + esc(rel.url) + '"' +
-            ' class="rel-act-btn" title="' + esc(t('ck.copy_link')) + '">\u2398</button>' +
-          (typeof nmaButton === 'function' ? nmaButton(rel) : '') +
-          '<a href="' + esc(rel.url) + '" data-act="open-external" data-url="' + esc(rel.url) + '"' +
-            ' class="rel-act-btn" title="' + esc(t('ck.open_on')) + ' ' + escapeHtml(rel.service) + '">\u2197</a>' +
+            ' title="' + esc(t('rl.auto_src')) + '">' + esc(t('rl.m_auto')) + '</button>' +
+          '<div class="rel-avail"><button role="menuitem" data-ic="🌐" class="rel-m-row" data-act="check-avail" data-keep="1"' +
+            ' data-url="' + esc(rel.url) + '" data-title="' + esc(rel.title) + '" data-artist="' + esc(rel.artist) + '"' +
+            ' title="' + esc(t('rl.avail_hint')) + '">' + esc(t('rl.m_avail')) + '</button></div>' +
+          '<div class="rel-m-sep"></div>' +
+          (typeof afButton === 'function' ? '<label class="rel-m-row rel-m-row--wrap">' + afButton(rel.artist, '') +
+            '<span>' + esc(t('rl.m_follow')) + '</span></label>' : '') +
+          '<button role="menuitem" data-ic="' + (isFav ? '★' : '☆') + '" data-act="toggle-fav" data-uid="' + esc(uid) + '"' +
+            ' class="rel-m-row' + (isFav ? ' rel-m-row--fav-on' : '') + '">' + esc(isFav ? t('sc2.unfav') : t('sc2.fav')) + '</button>' +
+          '<button role="menuitem" data-ic="⎘" data-act="copy-link" data-url="' + esc(rel.url) + '"' +
+            ' class="rel-m-row">' + esc(t('ck.copy_link')) + '</button>' +
+          '<a role="menuitem" data-ic="↗" href="' + esc(rel.url) + '" data-act="open-external" data-url="' + esc(rel.url) + '"' +
+            ' class="rel-m-row">' + esc(t('ck.open_on')) + ' ' + escapeHtml(_svcName(rel.service)) + '</a>' +
+          _nmaRow(rel) +
+          ((qualSelect || lyricsToggle) ? '<div class="rel-m-sep"></div>' : '') +
+          (qualSelect ? '<label class="rel-m-field"><span>' + esc(t('rl.quality_label')) + '</span>' + qualSelect + '</label>' : '') +
+          lyricsToggle +
         '</div>' +
       '</div>' +
     '</div>';
@@ -237,7 +248,7 @@
     var isNew = (typeof _relIsNew === 'function') ? _relIsNew(rel) : false;
     var isFav = (typeof _relIsFav === 'function') ? _relIsFav(rel) : false;
     var baseBorder = isNew ? 'rgba(62,207,170,.55)' : 'var(--border)';
-    var dt = rel.date ? new Date(rel.date + 'T00:00:00').toLocaleDateString(_dateLoc(), {day:'numeric',month:'short',year:'numeric'}) : '';
+    var dt = _shortDate(rel.date);
     var dur = (typeof _relFmtDur === 'function') ? _relFmtDur(rel.duration) : '';
     var pid = isBbc ? ((rel.url || '').match(/programmes\/([a-z0-9]+)/i) || [])[1] || rel.id || '' : '';
     var liveStart = isBbc && typeof _bbcLiveFuture === 'function' ? _bbcLiveFuture(rel) : '';
@@ -297,28 +308,146 @@
           ' title="' + esc(rel.artist) + '"' + artistClick + '>' +
           (isBbc ? '\uD83D\uDCFB ' : '') + esc(rel.artist) + '</div>' +
         '<div class="rel-meta">' + dt + '</div>' +
-        dlBtn +
-        '<div class="rel-act-row">' +
-          (isBbc && !liveStart ? '<button data-act="bbc-cue" class="rel-act-btn"' +
-            ' data-pid="' + esc(pid) + '" data-title="' + esc(rel.title) + '" data-artist="' + esc(rel.artist) + '"' +
-            ' title="' + esc(t('b.dl_cue')) + '">CUE</button>' : '') +
-          '<button data-act="toggle-fav" data-uid="' + esc(uid) + '"' +
-            ' class="rel-act-btn' + (isFav ? ' rel-act-btn--fav-on' : '') + '"' +
-            ' title="' + esc(isFav ? t('sc2.unfav') : t('sc2.fav')) + '">' + (isFav ? '\u2605' : '\u2606') + '</button>' +
-          '<button data-act="copy-link" data-url="' + esc(rel.url) + '"' +
-            ' class="rel-act-btn" title="' + esc(t('ck.copy_link')) + '">\u2398</button>' +
-          (typeof nmaButton === 'function' ? nmaButton(rel) : '') +
-          '<a href="' + esc(rel.url) + '" data-act="open-external" data-url="' + esc(rel.url) + '"' +
-            ' class="rel-act-btn" title="' + esc(t('ck.open_on')) + ' ' + (isBbc ? 'BBC' : 'SoundCloud') + '">\u2197</a>' +
+        '<div class="rel-cta">' + dlBtn + _moreBtn() + '</div>' +
+        '<div class="rel-menu" role="menu" hidden>' +
+          (isBbc && !liveStart ? '<button role="menuitem" data-ic="≡" data-act="bbc-cue" class="rel-m-row"' +
+            ' data-pid="' + esc(pid) + '" data-title="' + esc(rel.title) + '" data-artist="' + esc(rel.artist) + '">' +
+            esc(t('b.dl_cue')) + '</button>' : '') +
+          '<button role="menuitem" data-ic="' + (isFav ? '★' : '☆') + '" data-act="toggle-fav" data-uid="' + esc(uid) + '"' +
+            ' class="rel-m-row' + (isFav ? ' rel-m-row--fav-on' : '') + '">' + esc(isFav ? t('sc2.unfav') : t('sc2.fav')) + '</button>' +
+          '<button role="menuitem" data-ic="⎘" data-act="copy-link" data-url="' + esc(rel.url) + '"' +
+            ' class="rel-m-row">' + esc(t('ck.copy_link')) + '</button>' +
+          '<a role="menuitem" data-ic="↗" href="' + esc(rel.url) + '" data-act="open-external" data-url="' + esc(rel.url) + '"' +
+            ' class="rel-m-row">' + esc(t('ck.open_on')) + ' ' + (isBbc ? 'BBC' : 'SoundCloud') + '</a>' +
+          _nmaRow(rel) +
         '</div>' +
       '</div>' +
     '</div>';
+  }
+
+  /* Дата в карточке: год пишем, только если он не текущий — в узкой карточке
+     «9 нояб. 2026 г.» съедало место у лейбла, а год у свежих релизов очевиден. */
+  function _shortDate(iso) {
+    if (!iso) return '';
+    var d = new Date(iso + 'T00:00:00');
+    if (isNaN(d)) return '';
+    var o = {day: 'numeric', month: 'short'};
+    if (d.getFullYear() !== new Date().getFullYear()) o.year = 'numeric';
+    return d.toLocaleDateString(_dateLoc(), o);
+  }
+
+  /* ── Кнопка «ещё» и строки меню ─────────────────────────────────────────── */
+  function _moreBtn() {
+    return '<button class="rel-more-btn" data-act="more" aria-haspopup="menu" aria-expanded="false"' +
+      ' title="' + esc(t('rl.more')) + '" aria-label="' + esc(t('rl.more')) + '">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>';
+  }
+  function _nmaRow(rel) {
+    if (typeof nmaButton !== 'function') return '';
+    var b = nmaButton(rel);
+    if (!b) return '';
+    var mine = (typeof nmaIsHiddenView === 'function') && nmaIsHiddenView();
+    return '<label class="rel-m-row rel-m-row--wrap">' + b + '<span>' + esc(t(mine ? 'nma.mine' : 'nma.not_mine')) + '</span></label>';
+  }
+  var _SVC_NAME = {spotify:'Spotify', qobuz:'Qobuz', tidal:'Tidal', apple:'Apple Music', deezer:'Deezer'};
+  function _svcName(svc) { return _SVC_NAME[svc] || (svc || ''); }
+
+  /* ── Меню карточки ──────────────────────────────────────────────────────────
+     Меню лежит ВНУТРИ карточки (а не переносится в body): код скачивания ищет
+     качество и галочку текста через closest('.rel-card'). Пока меню открыто,
+     карточка снимает свой overflow/contain — иначе меню обрезалось бы её краем. */
+  var _openCard = null;
+  function _menuClose() {
+    if (!_openCard) return;
+    var c = _openCard; _openCard = null;
+    c.classList.remove('rel-menu-open');
+    var m = c.querySelector('.rel-menu'), b = c.querySelector('.rel-more-btn');
+    if (m) { m.hidden = true; m.classList.remove('rel-menu--up', 'rel-menu--right'); }
+    if (b) b.setAttribute('aria-expanded', 'false');
+  }
+  function _menuOpen(card) {
+    _menuClose();
+    var m = card.querySelector('.rel-menu'), b = card.querySelector('.rel-more-btn');
+    if (!m) return;
+    _openCard = card;
+    card.classList.add('rel-menu-open');
+    m.hidden = false;
+    if (b) b.setAttribute('aria-expanded', 'true');
+    // Раскрываем вниз; не влезает в видимую часть прокрутки — вверх. По ширине так же.
+    var sc = card.closest('.view-body, .view') || document.documentElement;
+    var lim = sc.getBoundingClientRect(), r = m.getBoundingClientRect();
+    var bottom = Math.min(lim.bottom, window.innerHeight), right = Math.min(lim.right, window.innerWidth);
+    if (r.bottom > bottom - 8 && r.top - r.height > lim.top) m.classList.add('rel-menu--up');
+    if (r.right > right - 8) m.classList.add('rel-menu--right');
+    var first = m.querySelector('.rel-m-row');
+    if (first && first.focus) try { first.focus({preventScroll: true}); } catch (e) {}
+  }
+  _actions.more = function (el) {
+    var card = el.closest('.rel-card');
+    if (!card) return;
+    if (_openCard === card) _menuClose(); else _menuOpen(card);
+  };
+  function _bindMenu() {
+    // Клик мимо меню закрывает его; клик по строке — тоже (кроме тех, чей ответ
+    // появляется в самом меню: проверка витрин, выбор качества, галочка текста).
+    document.addEventListener('click', function (e) {
+      if (!_openCard) return;
+      var inMenu = e.target.closest && e.target.closest('.rel-menu');
+      if (!inMenu) { if (!(e.target.closest && e.target.closest('.rel-more-btn'))) _menuClose(); return; }
+      var row = e.target.closest('.rel-m-row');
+      if (row && !row.querySelector('[data-keep]') && !row.dataset.keep && !e.target.closest('.rel-avail')) setTimeout(_menuClose, 0);
+    }, true);
+    document.addEventListener('keydown', function (e) {
+      if (!_openCard) return;
+      if (e.key === 'Escape') { var b = _openCard.querySelector('.rel-more-btn'); _menuClose(); if (b) b.focus(); return; }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      var rows = [].slice.call(_openCard.querySelectorAll('.rel-menu .rel-m-row'));
+      var cur = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.rel-m-row') : null;
+      var i = rows.indexOf(cur) + (e.key === 'ArrowDown' ? 1 : -1);
+      var next = rows[(i + rows.length) % rows.length];
+      var f = next && (next.matches('button,a') ? next : next.querySelector('button'));
+      if (f) { e.preventDefault(); f.focus(); }
+    });
+    // Правая кнопка по карточке — то же меню (на ПК это привычнее трёх точек).
+    document.addEventListener('contextmenu', function (e) {
+      var card = e.target.closest && e.target.closest('#releases-grid .rel-card');
+      if (!card || e.target.closest('.rel-menu') || !card.querySelector('.rel-menu')) return;
+      e.preventDefault();
+      _menuOpen(card);
+    });
   }
 
   /* ── Цвет сервиса ───────────────────────────────────────────────────────── */
   var _SVC_CLR = {spotify:'#1db954', qobuz:'#1870f5', tidal:'#00d4b3', apple:'var(--red)', deezer:'#a238ff',
                   bbc:'#ff4d4d', soundcloud:'#ff5500'};
   function _svcColor(svc) { return _SVC_CLR[svc] || 'var(--muted)'; }
+
+  /* ── Меню «ещё» в шапке радара ──────────────────────────────────────────── */
+  function relToolsToggle(force) {
+    var pop = document.getElementById('rel-tools'), btn = document.getElementById('rel-tools-btn');
+    if (!pop) return;
+    var open = (typeof force === 'boolean') ? force : pop.hidden;
+    pop.hidden = !open;
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      // Узкое окно: шапка переносится, кнопка оказывается слева — меню не должно
+      // уезжать под боковую панель.
+      pop.classList.remove('rel-tools--left');
+      var host = pop.closest('.view-body, .view'), lim = host ? host.getBoundingClientRect().left : 0;
+      if (pop.getBoundingClientRect().left < lim + 8) pop.classList.add('rel-tools--left');
+    }
+  }
+  window.relToolsToggle = relToolsToggle;
+  document.addEventListener('click', function (e) {
+    var pop = document.getElementById('rel-tools');
+    if (!pop || pop.hidden) return;
+    if (e.target.closest && e.target.closest('.rel-tools-wrap')) return;
+    relToolsToggle(false);
+  });
+  document.addEventListener('keydown', function (e) {
+    var pop = document.getElementById('rel-tools');
+    if (e.key === 'Escape' && pop && !pop.hidden) { relToolsToggle(false); var b = document.getElementById('rel-tools-btn'); if (b) b.focus(); }
+  });
 
   /* ── Экспорт ────────────────────────────────────────────────────────────── */
   window.RpReleaseCard = { render: render, renderMix: renderMix };

@@ -969,7 +969,7 @@ function renderAlbumPage(){
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;padding:8px 12px;background:rgba(250,45,85,.08);border:1px solid rgba(250,45,85,.3);border-radius:9px;font-size:12px;color:var(--text)">
       <span style="font-weight:700;color:var(--red);text-transform:uppercase;letter-spacing:.5px;font-size:10px">${t('rl.comp_badge')}</span>
       <span style="color:var(--muted)">${esc(_ctxArt.creditedAs ? ti('ck.as_alias',{name:_ctxArt.creditedAs}) : _ctxArt.artist)}</span>
-      <span style="color:var(--muted);flex:1;min-width:160px" id="comp-hl-count">${_hl.length ? ti('ck.tracks_here',{n:_hl.length}) : ti('ck.tracks_here_none',{name:_ctxArt.artist})}</span>
+      <span style="color:var(--muted);flex:1;min-width:160px" id="comp-hl-count">${_hl.length ? ti('ck.tracks_here',{n:_hl.length}) : tiHtml('ck.tracks_here_none',{name:_ctxArt.artist})}</span>
     </div>` : '';
   // Per-track selection toolbar (checkboxes + select-all / per-disc / clear all).
   const _discsSet = [...new Set(tracks.map(t => t.disc || 1))].sort((a,b)=>(+a)-(+b));

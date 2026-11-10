@@ -1,16 +1,41 @@
       <!-- padding-top здесь быть НЕ должно: sticky-полоса азбуки прилипает к
            краю прокрутки НАД отступом, и карточки при скролле просвечивают в
            этой щели (видно на светлых темах). Отступ верхнего ряда — маргином. -->
-      <div style="padding:0 16px 14px">
-        <!-- Header row -->
-        <div style="display:flex;align-items:center;gap:10px;margin:14px 0 10px;flex-wrap:wrap">
-          <div style="font-size:14px;font-weight:700;color:var(--text)" data-i18n="v.releases">Радар релизов</div>
-          <!-- Active service badges (read-only, from config) -->
-          <div id="rel-active-svcs" style="display:flex;gap:5px;flex-wrap:wrap"></div>
-          <!-- Controls -->
-          <div style="display:flex;gap:6px;margin-left:auto;align-items:center;flex-wrap:wrap">
-            <input id="rel-search" type="search" data-i18n-ph="rel.search_ph" placeholder="Поиск по артисту / названию…" oninput="_relFilterDebounced()" style="padding:5px 10px;background:var(--surface);border:1px solid var(--border);border-radius:7px;font-size:11px;color:var(--text);outline:none;width:170px;min-width:100px"/>
-            <select id="rel-days" onchange="_relSavePrefs();loadReleases(false)" style="padding:5px 8px;background:var(--surface);border:1px solid var(--border);border-radius:7px;font-size:11px;color:var(--text);cursor:pointer;outline:none;width:auto;flex:0 0 auto">
+      <div class="rel-page">
+        <!-- Шапка: источники, поиск, «сканировать», «ещё». Редкие органы (фон,
+             отметки, настройки, пояснение) — в меню «ещё», а не на виду. -->
+        <div class="rel-bar">
+          <div class="rel-bar-title" data-i18n="v.releases">Радар релизов</div>
+          <div id="rel-src-toggles" role="group"></div>
+          <div class="rel-bar-grow"></div>
+          <input id="rel-search" class="rel-ctl" type="search" data-i18n-ph="rel.search_ph" placeholder="Поиск по артисту / названию…" oninput="_relFilterDebounced()"/>
+          <button class="rel-ctl" onclick="loadReleases(true)" id="rel-refresh-btn" data-i18n="rel.refresh" data-i18n-title="rel.refresh_title" title="Сканировать релизы у Spotify сейчас">↺ Сканировать</button>
+          <div class="rel-tools-wrap">
+            <button class="rel-ctl rel-ctl--icon" id="rel-tools-btn" aria-haspopup="true" aria-expanded="false" onclick="relToolsToggle()" data-i18n-title="rel.tools_title" title="Ещё"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>
+            <div class="rel-tools" id="rel-tools" hidden>
+              <div class="rel-tools-cap" data-i18n="rel.tools_sources">Откуда радар берёт релизы</div>
+              <div id="rel-active-svcs"></div>
+              <div class="rel-m-sep"></div>
+              <label class="rel-m-row" data-i18n-title="rel.bgscan_title" title="Фоновое сканирование: умное, с таймингом, не до бана. Без него релизы обновляются только по кнопке.">
+                <input type="checkbox" id="rel-bg-scan" onchange="saveSetting('spotify-bg-scan',this.checked)"/>
+                <span data-i18n="rel.bgscan_full">Сканировать в фоне</span>
+              </label>
+              <button class="rel-m-row" data-ic="✓" id="rel-mark-seen" onclick="markAllRelSeen();relToolsToggle(false)" data-i18n="rel.mark_seen_full" data-i18n-title="rel.mark_seen_title" title="Отметить все релизы как просмотренные">Отметить всё прочитанным</button>
+              <button class="rel-m-row" data-ic="↩" id="rel-reset-seen" onclick="resetRelSeen();relToolsToggle(false)" data-i18n="rel.reset_seen_full" data-i18n-title="rel.reset_seen_title" title="Снять все отметки «просмотрено» — все релизы снова станут новыми">Сбросить отметки «прочитано»</button>
+              <button class="rel-m-row" data-ic="⚙" onclick="relToolsToggle(false);showView('settings',document.querySelector('.nav-item[data-view=settings]'));setTimeout(()=>showStab('releases',document.querySelector('[data-stab=releases]')),50)" data-i18n="rel.settings_title">Настройки радара</button>
+              <div class="rel-m-sep"></div>
+              <details>
+                <summary class="rel-m-row" data-ic="?" data-i18n="rel.how_title">Как радар решает, что показать</summary>
+                <div class="rel-tools-how" data-i18n="rl.how_it_works">Витрины наполняются каждая в своей часовой зоне и в своём темпе, а аккаунты у тебя в разных странах — поэтому радар не верит дате релиза, а сверяет запись по штрихкоду и ISRC и показывает, из какого сервиса её можно забрать прямо сейчас.</div>
+              </details>
+            </div>
+          </div>
+        </div>
+        <div class="rel-bar rel-bar--filters">
+          <div id="rel-view-chips"></div>
+          <div id="rel-type-chips"></div>
+          <div class="rel-bar-grow"></div>
+          <select id="rel-days" class="rel-ctl" onchange="_relSavePrefs();loadReleases(false)">
               <option value="7" data-i18n="rel.d7">7 дней</option>
               <option value="14" data-i18n="rel.d14">14 дней</option>
               <option value="30" data-i18n="rel.d30">30 дней</option>
@@ -20,8 +45,8 @@
               <option value="730" data-i18n="rel.d730">2 года</option>
               <option value="1825" data-i18n="rel.d1825">5 лет</option>
               <option value="9999" data-i18n="rel.dall">Всё время</option>
-            </select>
-            <select id="rel-sort" onchange="_relSavePrefs();_applyRelFilter()" style="padding:5px 8px;background:var(--surface);border:1px solid var(--border);border-radius:7px;font-size:11px;color:var(--text);cursor:pointer;outline:none;width:auto;flex:0 0 auto">
+          </select>
+          <select id="rel-sort" class="rel-ctl" onchange="_relSavePrefs();_applyRelFilter()">
               <option value="date_desc" data-i18n="rel.sort_date_desc">По дате ↓ (новые)</option>
               <option value="date_asc" data-i18n="rel.sort_date_asc">По дате ↑ (старые)</option>
               <option value="tracks_desc" data-i18n="rel.sort_tr_desc">По трекам ↓ (больше)</option>
@@ -29,16 +54,7 @@
               <option value="artist_asc" data-i18n="rel.sort_artist_asc">По артисту A→Z</option>
               <option value="artist_desc" data-i18n="rel.sort_artist_desc">По артисту Z→A</option>
               <option value="title_asc" data-i18n="rel.sort_title_asc">По названию A→Z</option>
-            </select>
-            <button onclick="loadReleases(true)" id="rel-refresh-btn" data-i18n="rel.refresh" data-i18n-title="rel.refresh_title" title="Сканировать релизы у Spotify сейчас" style="padding:5px 12px;background:var(--surface);border:1px solid var(--border);border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;color:var(--text);font-family:var(--font)">
-              ↺ Сканировать
-            </button>
-            <label data-i18n-title="rel.bgscan_title" title="Фоновое сканирование: умное, с таймингом, не до бана. Без него релизы обновляются только по кнопке." style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);cursor:pointer;white-space:nowrap">
-              <input type="checkbox" id="rel-bg-scan" onchange="saveSetting('spotify-bg-scan',this.checked)" style="width:auto;margin:0;cursor:pointer"/>
-              <span data-i18n="rel.bgscan">⏱ Фон</span>
-            </label>
-            <button onclick="showView('settings',document.querySelector('.nav-item[data-view=settings]'));setTimeout(()=>showStab('releases',document.querySelector('[data-stab=releases]')),50)" style="padding:5px 12px;background:var(--surface);border:1px solid var(--border);border-radius:7px;font-size:11px;cursor:pointer;color:var(--muted);font-family:var(--font)" data-i18n-title="rel.settings_title" title="Настройки радара">⚙</button>
-          </div>
+          </select>
         </div>
 
         <!-- Как работает кросс-сервисный радар: объясняем киллер-фичу словами.
@@ -57,14 +73,6 @@
           </div>
         </div>
 
-        <!-- Filter chips: view (all/new/fav) + release types -->
-        <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center">
-          <div id="rel-view-chips" style="display:flex;gap:5px"></div>
-          <div id="rel-type-chips" style="display:flex;gap:5px;flex-wrap:wrap;padding-left:8px;border-left:1px solid var(--border)"></div>
-          <button id="rel-mark-seen" onclick="markAllRelSeen()" style="margin-left:auto;padding:4px 10px;background:transparent;border:1px solid var(--border);border-radius:14px;font-size:11px;color:var(--muted);cursor:pointer;font-family:var(--font)" data-i18n="rel.mark_seen" data-i18n-title="rel.mark_seen_title" title="Отметить все релизы как просмотренные">✓ Прочитано</button>
-          <button id="rel-reset-seen" onclick="resetRelSeen()" style="padding:4px 10px;background:transparent;border:1px solid var(--border);border-radius:14px;font-size:11px;color:var(--muted);cursor:pointer;font-family:var(--font)" data-i18n="rel.reset_seen" data-i18n-title="rel.reset_seen_title" title="Снять все отметки «просмотрено» — все релизы снова станут новыми">↩ Сброс</button>
-        </div>
-
         <!-- Per-service live scan progress (WS-driven) -->
         <div id="rel-status-bar" style="display:none;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px">
           <div style="display:flex;align-items:center;gap:10px">
@@ -77,14 +85,6 @@
         </div>
 
         <div id="rel-status" style="font-size:12px;color:var(--muted);text-align:center;padding:16px 0;display:none" data-i18n="rel.loading">Загружаю релизы…</div>
-
-        <!-- Как это устроено — чтобы не выглядело магией. Дата релиза здесь
-             намеренно не главная: витрины наполняются вразнобой, а аккаунты
-             владельца живут в разных странах. -->
-        <div style="display:flex;gap:8px;align-items:flex-start;padding:9px 12px;margin-bottom:12px;background:rgba(62,207,170,.06);border:1px solid rgba(62,207,170,.18);border-radius:9px;font-size:11px;color:var(--muted);line-height:1.6">
-          <span style="flex-shrink:0">🌍</span>
-          <span data-i18n="rl.how_it_works">Витрины наполняются каждая в своей часовой зоне и в своём темпе, а аккаунты у тебя в разных странах — поэтому радар не верит дате релиза, а сверяет запись по штрихкоду и ISRC и показывает, из какого сервиса её можно забрать прямо сейчас.</span>
-        </div>
 
         <div id="releases-grid"></div>
         <div id="rel-load-more" style="display:none;text-align:center;padding:16px 0">
