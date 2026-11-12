@@ -873,10 +873,135 @@ document.querySelectorAll('.nav-item').forEach(item => {
 });
 
 /* ── Unified download helpers (owner + guest) ── */
+// За serveo-туннелем ответ целиком обрывается на ~10.8 с (замер 12.11.2026:
+// 20.5 МБ FLAC через туннель → дошло 5.4 МБ, телефон показывал «Load failed»).
+// Поэтому вне локальной сети файл тянем кусками Range по ~4 с и собираем в
+// браузере; локально (127.0.0.1 / LAN / Ripster.exe) — прежняя ссылка.
+function _dlBehindProxy() {
+  const h = (location.hostname || '').toLowerCase();
+  return !(h === '127.0.0.1' || h === 'localhost' || h === '[::1]' ||
+           /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(h) || h.endsWith('.local'));
+}
+
+function _dlProgressBox(label) {
+  let box = document.getElementById('rp-dl-chunk');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'rp-dl-chunk';
+    box.style.cssText = 'position:fixed;left:50%;bottom:calc(22px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:99999;background:var(--surface2,#1c1c22);color:var(--text,#fff);border:1px solid var(--border,#333);border-radius:12px;padding:12px 16px;min-width:270px;max-width:92vw;box-shadow:0 10px 34px rgba(0,0,0,.45);font-size:13px';
+    document.body.appendChild(box);
+  }
+  box.innerHTML = '<div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:8px"><span class="l" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><span class="p" style="color:var(--muted,#999);flex-shrink:0"></span></div><div style="height:6px;background:rgba(255,255,255,.12);border-radius:4px;overflow:hidden"><div class="f" style="height:100%;width:0;background:#3ecfaa;transition:width .15s"></div></div>';
+  const l = box.querySelector('.l'), p = box.querySelector('.p'), f = box.querySelector('.f');
+  const set = (pct, text) => {
+    if (text != null) l.textContent = text;
+    p.textContent = pct == null ? '' : Math.round(pct) + '%';
+    if (pct != null) f.style.width = Math.max(0, Math.min(100, pct)) + '%';
+  };
+  set(0, label);
+  const close = (ms) => setTimeout(() => { try { box.remove(); } catch (_) {} }, ms);
+  return { set, done() { set(100); close(1500); },
+           fail(msg) { f.style.background = 'var(--red,#e5484d)'; set(null, msg); close(4500); } };
+}
+
+function _dlSaveBlob(blob, name) {
+  const u = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = u; a.download = name || 'download'; a.style.display = 'none';
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { try { a.remove(); URL.revokeObjectURL(u); } catch (_) {} }, 60000);
+}
+
+function _dlNameFromDisposition(cd) {
+  if (!cd) return '';
+  const m = /filename\*=(?:utf-8|UTF-8)''([^;]+)/.exec(cd) || /filename="?([^";]+)"?/.exec(cd);
+  try { return m ? decodeURIComponent(m[1]) : ''; } catch (_) { return m ? m[1] : ''; }
+}
+
+// Один файл кусками. onProg(got, total). Размер куска подстраивается под ~4 с,
+// неудачный кусок повторяется (до 4 раз, каждый раз вдвое меньше).
+async function _dlFetchChunked(url, onProg) {
+  let size = 2 << 20, got = 0, total = null, name = '', type = '';
+  const parts = [];
+  while (total === null || got < total) {
+    let tries = 0, r, buf, t0;
+    for (;;) {
+      const end = total === null ? got + size - 1 : Math.min(got + size, total) - 1;
+      t0 = performance.now();
+      try {
+        r = await fetch(url, { headers: { Range: `bytes=${got}-${end}` }, credentials: 'same-origin' });
+        if (r.status !== 206 && r.status !== 200) throw new Error('HTTP ' + r.status);
+        buf = new Uint8Array(await r.arrayBuffer());
+        break;
+      } catch (e) {
+        if (++tries >= 4) throw e;
+        size = Math.max(256 << 10, size >> 1);
+      }
+    }
+    if (!name) name = _dlNameFromDisposition(r.headers.get('content-disposition'));
+    if (!type) type = r.headers.get('content-type') || 'application/octet-stream';
+    if (r.status === 200) {               // сервер отдал целиком (Range не понят)
+      parts.length = 0; parts.push(buf); got = total = buf.length;
+    } else {
+      const cr = /\/(\d+)\s*$/.exec(r.headers.get('content-range') || '');
+      if (cr) total = +cr[1];
+      parts.push(buf); got += buf.length;
+      if (!buf.length) break;
+      if (total === null) total = got;    // без Content-Range дальше не угадать
+    }
+    if (onProg) onProg(got, total || got);
+    const sec = (performance.now() - t0) / 1000;
+    size = Math.max(512 << 10, Math.min(8 << 20, Math.round(buf.length * 4 / Math.max(sec, 0.25))));
+  }
+  return { blob: new Blob(parts, { type }), name };
+}
+
+async function _triggerDownloadChunked(url, files, names, wantZip) {
+  const base = url.replace(/[?&]zip=1/, '');
+  const sep = base.includes('?') ? '&' : '?';
+  let mode = 'tracks';
+  if (files > 1 && wantZip && window._rwDirect && window._rwDirect.zipStore && window._rwDirect.albumChoice) {
+    mode = await window._rwDirect.albumChoice();   // «по трекам / одним .zip» — как у Qobuz
+    if (!mode) return;
+  }
+  const prog = _dlProgressBox(t('dl.receiving'));
+  const entries = [];
+  try {
+    for (let i = 0; i < files; i++) {
+      const label = (files > 1 ? `${i + 1}/${files} · ` : '') + ((names && names[i]) || t('dl.receiving'));
+      prog.set(0, label);
+      const got = await _dlFetchChunked(`${base}${sep}file=${i}`,
+        (g, tot) => prog.set(tot ? g / tot * 100 : null, label));
+      const fname = got.name || (names && names[i]) || `track_${i + 1}`;
+      if (mode === 'zip') {
+        entries.push({ name: fname, data: new Uint8Array(await got.blob.arrayBuffer()) });
+      } else {
+        _dlSaveBlob(got.blob, fname);
+        if (i < files - 1) await new Promise(r => setTimeout(r, 450));   // дать браузеру сбросить файл
+      }
+    }
+    if (mode === 'zip') {
+      prog.set(null, t('dl.zipping'));
+      const m = /task_id=([^&]+)/.exec(base);
+      const tid = m ? decodeURIComponent(m[1]) : '';
+      const task = (S.queue || []).find(x => x.id === tid);
+      const ttl = (task && ((task.meta && task.meta.title) || task.title)) || 'album';
+      const safe = String(ttl).replace(/[\\/:*?"<>|\x00-\x1f]/g, '').trim().slice(0, 150) || 'album';
+      _dlSaveBlob(new Blob([window._rwDirect.zipStore(entries)], { type: 'application/zip' }), safe + '.zip');
+    }
+    prog.done();
+  } catch (e) {
+    const msg = t('dl.failed') + ': ' + (e && e.message || e);
+    prog.fail(msg);
+    toast('✗ ' + msg, 'var(--red)');
+  }
+}
+
 async function _triggerDownload(url) {
   // Preflight with ?check=1 — server validates auth/files without building the ZIP.
   // Only one HTTP request triggers actual file transfer (the anchor click below).
   const checkUrl = url + (url.includes('?') ? '&' : '?') + 'check=1';
+  let info = null;
   try {
     const r = await fetch(checkUrl);
     if (!r.ok) {
@@ -885,8 +1010,14 @@ async function _triggerDownload(url) {
       toast('✗ ' + msg, 'var(--red)');
       return;
     }
+    try { info = await r.json(); } catch (_) {}
   } catch(e) {
     toast('✗ ' + e.message, 'var(--red)');
+    return;
+  }
+  // names есть только у сервера, знающего file=N (старый пересобирал бы zip на каждый кусок).
+  if (_dlBehindProxy() && info && info.files > 0 && Array.isArray(info.names)) {
+    await _triggerDownloadChunked(url, info.files, info.names, /[?&]zip=1/.test(url));
     return;
   }
   const a = document.createElement('a');

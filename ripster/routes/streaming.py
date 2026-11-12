@@ -37,8 +37,26 @@ _UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 #   _DZ_URL : per-(track_id, quality) resolved CDN URL + track dict — the signed
 #             URL stays valid long enough to serve the immediate probe+range and
 #             quick replays without re-resolving.
-_DZ_AUTH: dict = {"ts": 0.0, "api_token": "", "license_token": ""}
+_DZ_AUTH: dict = {"ts": 0.0, "api_token": "", "license_token": "", "sid": ""}
 _DZ_AUTH_TTL = 300.0      # 5 min
+# api_token (checkForm) is a CSRF token bound to the `sid` cookie Deezer set on
+# the client that called getUserData. Every route opens a NEW httpx client, so a
+# cached api_token without that sid answers VALID_TOKEN_REQUIRED "Invalid CSRF
+# token" and an EMPTY data list -> we reported "album/track not found" on every
+# call after the first one (12.11.2026, measured: arl-only 0 tracks, arl+sid 1).
+
+
+def _dz_auth_cached(c) -> bool:
+    """Fresh cached auth? Then plant its sid on client `c` and return True."""
+    if (time.time() - _DZ_AUTH["ts"]) < _DZ_AUTH_TTL and _DZ_AUTH["api_token"] and _DZ_AUTH.get("sid"):
+        c.cookies.set("sid", _DZ_AUTH["sid"], domain=".deezer.com")
+        return True
+    return False
+
+
+def _dz_auth_store(c, api_token: str, license_token: str) -> None:
+    _DZ_AUTH.update(ts=time.time(), api_token=api_token,
+                    license_token=license_token, sid=c.cookies.get("sid") or "")
 _DZ_URL: dict = {}        # (track_id, quality) -> {ts, cdn_url, track, fmt_str, q}
 _DZ_URL_TTL = 120.0       # 2 min
 
@@ -649,7 +667,7 @@ async def stream_deezer(track_id: str, request: Request, quality: int = 3,
             async with httpx.AsyncClient(cookies=_JAR, headers={"User-Agent": _UA},
                                          timeout=15) as c:
                 # 1. Auth: reuse cached api_token + license_token when fresh.
-                if (_now - _DZ_AUTH["ts"]) < _DZ_AUTH_TTL and _DZ_AUTH["api_token"]:
+                if _dz_auth_cached(c):
                     api_token     = _DZ_AUTH["api_token"]
                     license_token = _DZ_AUTH["license_token"]
                 else:
@@ -667,8 +685,7 @@ async def stream_deezer(track_id: str, request: Request, quality: int = 3,
                     if not license_token:
                         raise HTTPException(403,
                             imsg("err.deezer_no_license", "Deezer: нет license_token (нужна Premium-подписка для стриминга)."))
-                    _DZ_AUTH.update(ts=_now, api_token=api_token,
-                                    license_token=license_token)
+                    _dz_auth_store(c, api_token, license_token)
 
                 # 2. Track data: TRACK_TOKEN + filesize flags. getListData can come
                 #    back EMPTY under a transient rate-limit (burst of plays) even
@@ -695,8 +712,7 @@ async def stream_deezer(track_id: str, request: Request, quality: int = 3,
                     license_token = (((ud2.get("USER") or {}).get("OPTIONS") or {})
                                      .get("license_token", "")) or license_token
                     if api_token and license_token:
-                        _DZ_AUTH.update(ts=_now, api_token=api_token,
-                                        license_token=license_token)
+                        _dz_auth_store(c, api_token, license_token)
                     track = await _get_song()
                 if not track:
                     raise HTTPException(404, imsg("err.deezer_track_not_found", f"Deezer: трек {track_id} не найден", id=track_id))
@@ -753,7 +769,7 @@ async def stream_deezer(track_id: str, request: Request, quality: int = 3,
                     license_token = (((ud2.get("USER") or {}).get("OPTIONS") or {})
                                      .get("license_token", "")) or license_token
                     if api_token and license_token:
-                        _DZ_AUTH.update(ts=_now, api_token=api_token, license_token=license_token)
+                        _dz_auth_store(c, api_token, license_token)
                     r2b = await c.post(_GW, params={
                         "method": "song.getListData", "api_version": "1.0",
                         "api_token": api_token, "input": "3"}, json={"sng_ids": [int(track_id)]})

@@ -685,7 +685,11 @@ async def download_file(
     task_id: str = Query(...),
     force_zip: bool = Query(False, alias="zip"),
     check: bool = Query(False),
+    file: int | None = Query(None, ge=0),
 ):
+    # file=N — отдать N-й файл задачи как есть (с Range). Через serveo-туннель
+    # ответ целиком режется на ~10.8 с (замер 12.11: 20.5 МБ FLAC → дошло 5.4 МБ),
+    # поэтому браузер за туннелем тянет каждый файл кусками Range по ~4 с.
     task = _find_task_or_history(task_id)
     if not task:
         _guest_log(request, event="dl_error", reason="task_not_found", task_id=task_id)
@@ -719,9 +723,22 @@ async def download_file(
 
     # check=1 — validate only, no file transfer (used by JS preflight to avoid double-ZIP build)
     if check:
-        return JSONResponse({"ok": True, "files": len(files)})
+        return JSONResponse({"ok": True, "files": len(files),
+                             "names": [f.name for f in files]})
 
     title = (task.get("meta") or {}).get("title") or task_id
+    if file is not None:
+        if file >= len(files):
+            return _err("No such file", 404)
+        f = files[file]
+        # Считать ОДНУ отдачу, а не каждый кусок: только первый кусок первого файла.
+        rng = (request.headers.get("range") or "").replace(" ", "")
+        if file == 0 and (not rng or rng.startswith("bytes=0-")):
+            _guest_log(request, event="dl_ok", task_id=task_id, title=title,
+                       filename=f.name, files=len(files), chunked=True)
+            _bump(task_id, "_dl_file" if len(files) == 1 else "_dl_zip")
+        media = _AUDIO_MEDIA.get(f.suffix.lower(), "application/octet-stream")
+        return FileResponse(str(f), media_type=media, filename=f.name)
     if len(files) == 1 and not force_zip:
         f     = files[0]
         media = _AUDIO_MEDIA.get(f.suffix.lower(), "application/octet-stream")
