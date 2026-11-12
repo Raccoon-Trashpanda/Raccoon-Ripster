@@ -193,7 +193,23 @@ def _task_delivery_files(task: dict, directory: Optional[Path] = None) -> list[P
     return found
 
 
-def _has_audio_near(d: Path) -> bool:
+_DISC_DIR_RE = re.compile(r"^\s*(cd|disc|disk|диск)\s*\d+\b", re.I)
+
+
+def _dir_has_audio(p: Path) -> bool:
+    """Есть ли в папке (или во вложенных) хоть один аудиофайл. Записанная
+    папка задачи без аудио — испорченное состояние (12.11.2026: release-split
+    унёс в «… [deezer-N]» только обложку и маркер), верить ей нельзя."""
+    try:
+        for _root, _dirs, files in os.walk(p):
+            if any(_is_audio(Path(f)) for f in files):
+                return True
+    except OSError:
+        pass
+    return False
+
+
+def _has_audio_near(d: Path, discs_only: bool = False) -> bool:
     """True if d contains audio files directly OR in any immediate subdirectory.
     Used by strategy-3 so multi-disc Album/ dirs (no direct audio, only Disc 1/, Disc 2/)
     are included as candidates.
@@ -202,7 +218,7 @@ def _has_audio_near(d: Path) -> bool:
         for child in d.iterdir():
             if child.is_file() and _is_audio(child):
                 return True
-            if child.is_dir():
+            if child.is_dir() and (not discs_only or _DISC_DIR_RE.match(child.name)):
                 try:
                     if any(_is_audio(f) for f in child.iterdir() if f.is_file()):
                         return True
@@ -306,6 +322,15 @@ def _find_nested_album(base: Path, artist: str, album: str,
 
 
 def _get_task_dir(task: dict) -> Optional[Path]:
+    """Папка задачи. Сначала верим только папкам, где есть аудио: записанная
+    папка без аудио — испорченное состояние (12.11.2026 release-split унёс в
+    «… [deezer-N]» лишь обложку и маркер, задача осталась с 0 файлов). Не нашли
+    ни одной — прежний нестрогий проход: голая папка лучше «не найдено», по ней
+    человек узнаёт «релиз нашёлся, но аудио нет»."""
+    return _resolve_task_dir(task, True) or _resolve_task_dir(task, False)
+
+
+def _resolve_task_dir(task: dict, _strict: bool) -> Optional[Path]:
     """Best-effort output directory for a completed task.
 
     Strategy (in order):
@@ -334,7 +359,7 @@ def _get_task_dir(task: dict) -> Optional[Path]:
             ent = _dm.lookup(task_id)
             if ent and ent.get("dir"):
                 p = Path(ent["dir"])
-                if p.is_dir() and _safe_path(p, roots):
+                if p.is_dir() and _safe_path(p, roots) and (not _strict or _dir_has_audio(p)):
                     return p
         except Exception:
             pass
@@ -354,14 +379,14 @@ def _get_task_dir(task: dict) -> Optional[Path]:
         from ripster.task_marker import find_dir_by_task_id
         for root in roots:
             found = find_dir_by_task_id(task_id, root)
-            if found and found.is_dir():
+            if found and found.is_dir() and (not _strict or _dir_has_audio(found)):
                 return found
 
     # 1. Explicit path set by runner from Go --json output
     d = task.get("_save_dir")
     if d:
         p = Path(d)
-        if p.is_dir() and _safe_path(p, roots):
+        if p.is_dir() and _safe_path(p, roots) and (not _strict or _dir_has_audio(p)):
             _write_marker_lazy(p)
             return p
 
@@ -500,7 +525,9 @@ def _get_task_dir(task: dict) -> Optional[Path]:
                 continue
             if mt < cutoff or mt > upper:
                 continue
-            if not _has_audio_near(d):
+            # discs_only: папка артиста («Various Artists/») с релизами внутри —
+            # не кандидат, иначе её свежий mtime перебивает папку альбома.
+            if not _has_audio_near(d, discs_only=True):
                 continue
             if mt > best_mtime:
                 best_mtime = mt
@@ -508,7 +535,11 @@ def _get_task_dir(task: dict) -> Optional[Path]:
 
         # Promote to nearest ancestor that contains MORE audio files (multi-disc fix):
         # e.g. strategy-3 finds "Album/Disc 2/" but "Album/" contains Disc 1 + Disc 2.
-        if best:
+        # Поднимаемся ТОЛЬКО с папки-диска. 12.11.2026: deemix кладёт VA-сингл в
+        # «Various Artists/Various Artists - <альбом>/», и подъём без этого условия
+        # уходил в общую папку артиста (115 чужих треков, свежий mtime от новой
+        # подпапки) — release-split уносил оттуда лишь обложку, гость получал 0 файлов.
+        if best and _DISC_DIR_RE.match(best.name):
             best_count = len(_find_audio_files(best, roots))
             p = best.parent
             while _safe_path(p, roots) and p != base and p != base.parent:

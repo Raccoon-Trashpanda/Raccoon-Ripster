@@ -129,6 +129,14 @@ def separate_collided_files(task: dict, d, service: str, url: str) -> "Path | No
         srcs = [p for p in d.iterdir() if p.is_file()]
     except Exception:
         srcs = []
+    # Без своего аудио на этом уровне переносить нечего: 12.11.2026 сплит увёл из
+    # общей папки артиста одну обложку и маркер, и задача осталась с 0 файлов.
+    if not any(p.suffix.lower() in _AUDIO and p.name.lower() not in owned for p in srcs):
+        try:
+            dst.rmdir()
+        except Exception:
+            pass
+        return None
     for src in srcs:
         low = src.name.lower()
         if low in owned:
