@@ -52,7 +52,86 @@ def install(app, ctx) -> None:
     _save_watchlist = getattr(ctx, "save_watchlist", None)
     _base_dir  = ctx.base_dir
     _xref.configure(ctx.config, ctx.base_dir)
+    global _REL_CACHE_FILE
+    _REL_CACHE_FILE = _base_dir / "releases_cache.json"
+    _rel_cache_load()
     app.include_router(router)
+
+
+# ── Releases cache (serve-stale-while-revalidate) ─────────────────────────────
+# Радар фан-аутит сотни артистов из вишлиста → живой скан 50–70 с. Через туннель
+# ответ режется пустым 502 на ~10.8 с → ПУСТОЙ радар, хотя релизы есть. Поэтому
+# отдаём последний кэш МГНОВЕННО, а устаревший обновляем в фоне. force=1 всегда
+# гонит живой скан. Кэш переживает рестарт. Кэшируем только ok-результаты.
+_REL_CACHE: dict = {}
+_REL_CACHE_FILE = None
+_REL_CACHE_TTL = 20 * 60
+_rel_refreshing: set = set()
+
+
+def _rel_cache_load() -> None:
+    global _REL_CACHE
+    try:
+        if _REL_CACHE_FILE and _REL_CACHE_FILE.exists():
+            _REL_CACHE = json.loads(_REL_CACHE_FILE.read_text(encoding="utf-8")) or {}
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[radar] releases cache load error: {e}", flush=True)
+        _REL_CACHE = {}
+
+
+def _rel_cache_save() -> None:
+    try:
+        from ripster.atomic_io import atomic_write_text
+        if _REL_CACHE_FILE:
+            atomic_write_text(_REL_CACHE_FILE, json.dumps(_REL_CACHE, ensure_ascii=False))
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[radar] releases cache save error: {e}", flush=True)
+
+
+async def _cached_releases(service: str, days: int, force: bool, run):
+    """Отдать кэш мгновенно (туннель-безопасно), устаревший обновить в фоне."""
+    import time as _time
+    key = f"{service}:{days}"
+    ent = _REL_CACHE.get(key)
+    now = _time.time()
+    if ent and not force and isinstance(ent.get("data"), dict) and ent["data"].get("ok"):
+        age = now - float(ent.get("at", 0))
+        if age > _REL_CACHE_TTL and key not in _rel_refreshing:
+            _rel_refreshing.add(key)
+
+            async def _bg():
+                try:
+                    fresh = await run()
+                    if fresh.get("ok"):
+                        _REL_CACHE[key] = {"at": _time.time(), "data": fresh}
+                        _rel_cache_save()
+                except Exception as e:                            # noqa: BLE001
+                    print(f"[radar] {service} bg refresh error: {e}", flush=True)
+                finally:
+                    _rel_refreshing.discard(key)
+
+            asyncio.create_task(_bg())
+        return {**ent["data"], "cached": True, "cache_age": int(age)}
+    res = await run()
+    if isinstance(res, dict) and res.get("ok"):
+        _REL_CACHE[key] = {"at": now, "data": res}
+        _rel_cache_save()
+    return res
+
+
+@router.get("/api/releases/qobuz")
+async def qobuz_releases(days: int = 30, force: int = 0):
+    return await _cached_releases("qobuz", days, bool(force), lambda: _scan_qobuz(days))
+
+
+@router.get("/api/releases/tidal")
+async def tidal_releases(days: int = 30, force: int = 0):
+    return await _cached_releases("tidal", days, bool(force), lambda: _scan_tidal(days))
+
+
+@router.get("/api/releases/deezer")
+async def deezer_releases(days: int = 30, force: int = 0):
+    return await _cached_releases("deezer", days, bool(force), lambda: _scan_deezer(days))
 
 
 async def _identity_door(releases: list, service: str) -> list:
@@ -236,8 +315,7 @@ async def _qobuz_fetch_artist(sem: asyncio.Semaphore, c: httpx.AsyncClient,
             return []
 
 
-@router.get("/api/releases/qobuz")
-async def qobuz_releases(days: int = 30):
+async def _scan_qobuz(days: int = 30):
     app_id = _qobuz_app_id()
     token  = _qobuz_token()
     if not token:
@@ -378,8 +456,7 @@ async def _tidal_fetch_artist(sem: asyncio.Semaphore, c: httpx.AsyncClient,
             return []
 
 
-@router.get("/api/releases/tidal")
-async def tidal_releases(days: int = 30):
+async def _scan_tidal(days: int = 30):
     token = _tidal_token()
     if not token:
         return {"ok": False, "error_key": "err.tidal_no_token", "error": "Tidal token не настроен (Settings → Tidal)", "releases": []}
@@ -530,8 +607,7 @@ async def _deezer_fetch_artist(sem: asyncio.Semaphore, c: httpx.AsyncClient,
             return []
 
 
-@router.get("/api/releases/deezer")
-async def deezer_releases(days: int = 30):
+async def _scan_deezer(days: int = 30):
     arl = (_config.get("deezer-arl") or "").strip() if _config else ""
     if not arl:
         return {"ok": False, "error_key": "err.deezer_no_arl", "error": "Deezer ARL не настроен (Settings → Deezer)", "releases": []}
