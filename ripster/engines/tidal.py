@@ -662,7 +662,7 @@ _RE_PERCENT     = re.compile(r'(\d{1,3})%\|')
 # retries burned (15s/45s/120s backoff) before finally erroring, every time.
 _RE_AUTH_FAIL   = re.compile(
     r'TIDAL_NOT_AUTHED|no saved session|relogin|invalid.*session|unauthorized|'
-    r'\b401\b|\b403\b|EOFError|Choose a login method|'
+    r'\b401\b|\b403\b|\bEOFError\b|Choose a login method|'
     r'TidalAuthError|token has expired|token.*expired',
     re.I,
 )
