@@ -556,7 +556,16 @@ class DeezerEngine(EngineBase):
         if "all done" in low or _RE_DONE.search(low):
             from .errors import extract_traceback_summary
             if tracks_ok == 0:
-                # "All done" but nothing was actually saved — report failure
+                # "All done" but nothing was actually saved — report failure.
+                # deemix дошёл до «All done» и не сохранил НИ ОДНОГО трека — это
+                # ДЕТЕРМИНИРОВАННЫЙ исход (нет прав/качества), а не сетевой обрыв:
+                # тот не дал бы маркер «All done». Повтор через 15с вернёт тот же
+                # «0 треков» слово в слово (владелец, «холостые повторы» 14.11.2026).
+                # Помечаем abort_reason — раннер читает сам факт аборта и не крутит
+                # впустую; фразонезависимо, ровно как просил комментарий в runner.py.
+                self.abort_reason = ("Deezer: прогон дошёл до конца, но не сохранил ни "
+                                     "одного трека — проверь ARL и качество. Повтор не "
+                                     "поможет: источник отдаёт пусто на этих правах.")
                 return EngineResult(False, error="Deezer: ни один трек не скачался (проверь ARL и качество)")
             # Маркеры завершения посчитаны, но «готово» говорим только когда прогон
             # дожил до конца и ничего не сорвалось (ночной прогон Qwen, принципы те
