@@ -441,6 +441,11 @@ async def yandex_auth_poll(body: dict):
 # OrpheusDL's loginstorage.bin (the same plain-dict the tidal engine reads and
 # self-refreshes), so downloads + metadata pick it up with no browser-token paste.
 _TIDAL_AUTH_BASE = "https://auth.tidal.com/v1/"
+# Туннель serveo отдаёт пустой 502, если первый байт ответа идёт позже ~5.6 с.
+# Эти хендлеры шлют первый байт только ПОСЛЕ ответа Tidal → при медленном/дохлом
+# Tidal (ConnectTimeout) владелец на телефоне через туннель видел «ошибку сервера»
+# и не мог получить ссылку входа. Режем таймаут ниже лимита туннеля.
+_TIDAL_AUTH_TIMEOUT = 4.0
 
 
 def _save_tidal_session(session_type, access_token, refresh_token, expires, user_id, country_code) -> bool:
@@ -518,7 +523,7 @@ async def tidal_auth_start():
     if not cid:
         return {"ok": False, "error_key": "err.tidal_no_tv_client_id", "error": "Нет TV client_id (orpheus settings.json → modules.tidal.tv_atmos_token)"}
     try:
-        async with _httpx.AsyncClient(timeout=15) as c:
+        async with _httpx.AsyncClient(timeout=_TIDAL_AUTH_TIMEOUT) as c:
             r = await c.post(_TIDAL_AUTH_BASE + "oauth2/device_authorization",
                              data={"client_id": cid, "scope": "r_usr w_usr"})
         j = r.json()
@@ -551,7 +556,7 @@ async def tidal_auth_poll(body: dict):
                 "error": "target — 'primary' или 'pool'"}
     cid, csec = _tv_client()
     try:
-        async with _httpx.AsyncClient(timeout=15) as c:
+        async with _httpx.AsyncClient(timeout=_TIDAL_AUTH_TIMEOUT) as c:
             r = await c.post(_TIDAL_AUTH_BASE + "oauth2/token",
                              data={"client_id": cid, "client_secret": csec,
                                    "device_code": code,
@@ -567,7 +572,7 @@ async def tidal_auth_poll(body: dict):
         # Resolve user_id + country from the session endpoint, exactly as OrpheusDL.
         user_id, country = 0, ""
         try:
-            async with _httpx.AsyncClient(timeout=15) as c:
+            async with _httpx.AsyncClient(timeout=_TIDAL_AUTH_TIMEOUT) as c:
                 sr = await c.get("https://api.tidal.com/v1/sessions",
                                  headers={"Authorization": f"Bearer {at}", "X-Tidal-Token": cid})
             if sr.status_code == 200:
