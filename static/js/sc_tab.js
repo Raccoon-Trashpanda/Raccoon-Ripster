@@ -976,6 +976,11 @@ function _syncReleasesSettingsTab() {
   const spSt = document.getElementById('rel-cfg-spotify-status');
   if(qSt)  qSt.textContent  = hasQobuz ? '✓ '+t('rl.has_token') : '⚠ '+t('rl.no_token');
   if(tSt)  tSt.textContent  = !hasTidal ? '⚠ '+t('rl.no_token') : (tidalExp ? '⚠ '+t('rl.token_expired') : '✓ '+t('rl.has_token'));
+  // Deezer — читает новинки по ARL. Был доступен в бэкенде и радаре, но строки
+  // в настройках не было → включить было нельзя.
+  const dSt = document.getElementById('rel-cfg-deezer-status');
+  const hasDeezer = !!(c['deezer-arl'] || '').trim();
+  if(dSt)  dSt.textContent  = hasDeezer ? '✓ '+t('rl.has_token') : '⚠ '+t('rl.no_token');
   // Spotify: use cached status from S._spStatus set by loadSpotifyStatus
   if(spSt) {
     const ss = S._spStatus;
