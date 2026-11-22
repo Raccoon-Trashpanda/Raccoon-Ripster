@@ -283,6 +283,19 @@ async function doSearch() {
         else { error = `HTTP ${r.status}${r.statusText ? ' — '+r.statusText : ''}`; }
         d = null;
       }
+      // Через туннель долгий поиск (>~3 с: Deezer/Apple альбомы 5–8 с) сервер
+      // досчитывает фоном и отвечает {pending:true} (ripster/tunnel_early.py).
+      // Этот путь шёл мимо api() и повтор не делал — показывал «ничего не найдено»:
+      // «поиск работает через раз» с телефона (22.11.2026). Повтор забирает готовое
+      // из кэша сервера мгновенно.
+      for (let i = 0; i < 8 && d && d.pending; i++) {
+        await new Promise(res => setTimeout(res, 2500));
+        try {
+          const r2 = await fetch(`/api/search?q=${encodeURIComponent(q)}&service=${svc}&type=${type}&limit=24`);
+          d = await r2.json();
+        } catch (_) { d = null; }
+      }
+      if (d && d.pending) { error = t('err.tunnel_pending'); d = null; }
       if (d) {
         if (d.error && !d.results?.length) { error = _engineError(d); }
         else { items = d.results || []; }
