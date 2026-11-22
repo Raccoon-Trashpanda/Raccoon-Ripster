@@ -488,6 +488,89 @@ class _NeedRetry(Exception):
     """Raised to signal a one-shot automatic retry (e.g. OrpheusDL new-settings)."""
 
 
+# ── Deezer: добор ТОЛЬКО недостающих треков ──────────────────────────────────
+# Корень задвоения (жалоба 15.11.2026: «120%», «качает очень долго», дубли «_2»):
+# авто-добор недокачки перезапускал deemix на ВЕСЬ альбом. Скачанное к тому
+# моменту уже переименовано (_apply_rename) и перенесено (_relocate…/
+# _deezer_measure_depth) — deemix его не видит, качает всё заново в свою папку, а
+# слияние кладёт копии рядом с готовыми → rename даёт «_2». Теперь добор зовёт
+# deemix только на треки, которых в папке релиза нет (deemix принимает несколько
+# ссылок; одиночный трек он кладёт в ту же «Артист/Альбом» — createSingleFolder),
+# и наш конвейер сливает их к готовым без единого дубля.
+_RE_DZ_ALBUM = _re.compile(r"deezer\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?album/(\d+)", _re.I)
+
+
+def _dz_present_keys(folder) -> "tuple[set, set]":
+    """(ISRC, (диск, трек)) аудиофайлов в папке релиза — по тегам, рекурсивно
+    (раскладка CD 1/CD 2). Имя файла не годится: его переписывает rename."""
+    from pathlib import Path as _P
+    isrcs, pos = set(), set()
+    try:
+        import mutagen
+    except Exception:
+        return isrcs, pos
+    root = _P(folder)
+    if not root.is_dir():
+        return isrcs, pos
+    for f in root.rglob("*"):
+        if f.suffix.lower() not in (".flac", ".mp3", ".m4a"):
+            continue
+        try:
+            m = mutagen.File(str(f), easy=True)
+        except Exception:
+            m = None
+        if not m:
+            continue
+        def _first(k):
+            v = m.get(k)
+            return str(v[0]) if v else ""
+        isrc = _first("isrc").strip().upper()
+        if isrc:
+            isrcs.add(isrc)
+        try:
+            tn = int(_first("tracknumber").split("/")[0])
+            dn = int((_first("discnumber") or "1").split("/")[0] or 1)
+            pos.add((dn, tn))
+        except Exception:
+            pass
+    return isrcs, pos
+
+
+async def _dz_missing_track_urls(task: dict, folder) -> list:
+    """Ссылки на треки альбома Deezer, которых нет в `folder`. Пустой список —
+    «не знаю» (не альбом, нет папки, API молчит, всё на месте): тогда добор идёт
+    прежним путём, ничего не ломаем."""
+    m = _RE_DZ_ALBUM.search(str(task.get("url") or ""))
+    if not m or not folder:
+        return []
+    isrcs, pos = await asyncio.to_thread(_dz_present_keys, folder)
+    if not isrcs and not pos:
+        return []
+    try:
+        from ripster.routes.releases import _deezer_get_json   # квота code 4 с повтором
+        import httpx
+        async with httpx.AsyncClient(timeout=15) as c:
+            j = await _deezer_get_json(c, f"https://api.deezer.com/album/{m.group(1)}/tracks",
+                                       params={"limit": 500})
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[deezer-topup] список треков альбома: {type(e).__name__}: {e}", flush=True)
+        return []
+    tracks = (j or {}).get("data") or []
+    if not tracks:
+        return []
+    miss = []
+    for t in tracks:
+        isrc = str(t.get("isrc") or "").strip().upper()
+        key = (int(t.get("disk_number") or 1), int(t.get("track_position") or 0))
+        if (isrc and isrc in isrcs) or key in pos:
+            continue
+        if t.get("id"):
+            miss.append(f"https://www.deezer.com/track/{t['id']}")
+    if len(miss) >= len(tracks):       # ничего не узнали из папки — не рискуем
+        return []
+    return miss
+
+
 #: сколько ждать, пока сторож поднимет враппер (подъём занимает ~20 с)
 _WRAPPER_REVIVE_WAIT_S = 60.0
 
@@ -2681,6 +2764,10 @@ async def _run_engine_task(task: dict, engine_name: str, url: str, quality: str)
             _cfg_view["_bbc_duration"]     = int(_m.get("duration") or 0)
             _cfg_view["_bbc_title"]        = _m.get("title") or ""
             _cfg_view["_bbc_cover"]        = _m.get("artworkUrl") or ""
+        if engine_name == "deezer" and task.get("_dz_topup_urls"):
+            # Добор недокачки — только недостающие треки (см. _dz_missing_track_urls).
+            # Одноразово: следующий добор пересчитает по папке заново.
+            _cfg_view["_deezer_topup_urls"] = list(task.pop("_dz_topup_urls") or [])
         # Per-release lyrics checkbox override (None = use global config).
         _cfg_view["_lyrics_override"] = task.get("lyrics")
         _cfg_view["_lyrics_type_override"] = task.get("lyrics_type")
@@ -3841,6 +3928,16 @@ async def _run_engine_task(task: dict, engine_name: str, url: str, quality: str)
                 _miss = _expected - _got
                 task["_partial_retry"] = _pr + 1
                 task["_last_got"]      = _got
+                if engine_name == "deezer":
+                    try:
+                        _dz_urls = await _dz_missing_track_urls(task, task.get("_save_dir"))
+                    except Exception as _e:                       # noqa: BLE001
+                        _dz_urls = []
+                        print(f"[deezer-topup] {type(_e).__name__}: {_e}", flush=True)
+                    if _dz_urls:
+                        task["_dz_topup_urls"] = _dz_urls
+                        print(f"[deezer-topup] добор только недостающих: {len(_dz_urls)} "
+                              f"трек(ов) вместо всего альбома", flush=True)
                 await _broadcast(_i18n.log_event("console.topup_missing", level="warn", task_id=tid,
                                                  got=_got, expected=_expected, miss=_miss,
                                                  attempt=_pr + 1, max=_MAX_PARTIAL_RETRY))

@@ -437,6 +437,12 @@ class DeezerEngine(EngineBase):
 
         full_url = _expand_short_link(url)
         self._last_url = full_url or url
+        # Добор недокачки: только недостающие треки (runner._dz_missing_track_urls).
+        # deemix принимает несколько ссылок; одиночные треки он кладёт в ту же
+        # «Артист/Альбом» (createSingleFolder), а конвейер сливает их к готовым.
+        topup = [u for u in (config.get("_deezer_topup_urls") or []) if u]
+        if topup:
+            return [*deemix_cmd, "--bitrate", bitrate, "--path", str(out_path), *topup]
         return [*deemix_cmd, "--bitrate", bitrate, "--path", str(out_path),
                 full_url]
 
