@@ -1386,6 +1386,19 @@ function applyConfig() {
   // (ключ ui-skin) и возвращается сюда на каждом init, поэтому применяется
   // здесь: иначе после любого реконнекта вкладки вид откатывался бы к классике.
   try { setSkin(getSkin(), false); } catch (_) {}
+  // Макет с сервера: RpDesigns.init() читает его ДО прихода конфига — на новом
+  // устройстве выбранный макет не применялся (22.11). Одна перезагрузка на макет.
+  try {
+    const d = c['ui-design'];
+    if (d && d !== document.documentElement.dataset.design
+        && window.RpDesigns && (!RpDesigns.getSpec || RpDesigns.getSpec(d))) {
+      localStorage.setItem('amd-design', d);
+      if (sessionStorage.getItem('gp-design-applied') !== d) {
+        sessionStorage.setItem('gp-design-applied', d);
+        location.reload();
+      }
+    }
+  } catch (_) {}
   // Shared
   setVal('s-savepath',     c['save-path']||'');
   // Parallel-downloads slider — restore HERE (runs on every config load) and not
