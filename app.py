@@ -1231,6 +1231,11 @@ async def _body_size_limit(request: Request, call_next):
     if path in _BODY_LIMIT_EXEMPT or path.startswith("/api/upload"):
         return await call_next(request)
     cl = request.headers.get("content-length")
+    # Аудит 22.11.2026: тело ПО ЧАСТЯМ (Transfer-Encoding: chunked) без длины
+    # проходило мимо лимита вовсе — сервер читал в память сколько пришлют.
+    if not cl and "chunked" in (request.headers.get("transfer-encoding") or "").lower():
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"error": "length_required"}, status_code=411)
     if cl:
         try:
             if int(cl) > _MAX_BODY_SIZE:

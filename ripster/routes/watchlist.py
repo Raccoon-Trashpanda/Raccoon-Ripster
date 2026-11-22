@@ -205,6 +205,9 @@ async def api_watchlist_add(body: dict):
     kind      = (body.get("kind") or "artist").strip()
     if not name and not url:
         raise HTTPException(400, "name or url required")
+    # Аудит 22.11.2026: длины не ограничивались (тело до 2 МБ на поле).
+    if len(name) > 200 or len(url) > 1000 or len(str(artist_id)) > 64:
+        raise HTTPException(400, imsg("err.wl_field_too_long", "Слишком длинное имя или ссылка"))
 
     # ── Label subscription ───────────────────────────────────────────────────
     # A label has no artist id and no channel to resolve — the name IS the key.

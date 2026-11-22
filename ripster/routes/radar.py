@@ -133,6 +133,38 @@ def _favs_save(items: list) -> None:
         print(f"[radar] favorites save error: {e}", flush=True)
 
 
+# Аудит 22.11.2026: лайк сохранялся ЦЕЛИКОМ, как прислал клиент — потолок был только
+# на число (1000), а не на размер; гостю /api/rel-favs открыт → до ~2 ГБ на кабинет
+# (1000 × тело 2 МБ), и каждый запрос перечитывал/переписывал всё. Храним карточку
+# по форме: скаляры (строки ≤1000), короткие списки скаляров, без вложенных
+# объектов; карточка > 8 КБ отвергается. Поля карточки не перечисляем — показ
+# избранного рисует сохранённый объект, белый список сломал бы его молча.
+_FAV_STR_MAX = 1000
+_FAV_ITEM_MAX = 8 * 1024
+
+
+def _fav_clean(rel) -> "dict | None":
+    if not isinstance(rel, dict):
+        return None
+    out = {}
+    for k, v in list(rel.items())[:64]:
+        if not isinstance(k, str) or len(k) > 64:
+            continue
+        if v is None or isinstance(v, (bool, int, float)):
+            out[k] = v
+        elif isinstance(v, str):
+            out[k] = v[:_FAV_STR_MAX]
+        elif isinstance(v, list) and len(v) <= 20 and all(
+                isinstance(x, (str, int, float, bool)) for x in v):
+            out[k] = [x[:200] if isinstance(x, str) else x for x in v]
+    try:
+        if len(json.dumps(out, ensure_ascii=False).encode("utf-8")) > _FAV_ITEM_MAX:
+            return None
+    except Exception:
+        return None
+    return out or None
+
+
 def _fav_uid(rel: dict) -> str:
     """Тот же ключ, что считает интерфейс, иначе списки разъедутся."""
     return (str(rel.get("service") or "") + "|"
@@ -496,7 +528,10 @@ async def rel_favs_post(body: dict):
 
     if body.get("merge"):
         added = 0
-        for rel in (body.get("items") or []):
+        for rel in (body.get("items") or [])[:_FAV_CAP]:
+            rel = _fav_clean(rel)
+            if rel is None:
+                continue
             u = _fav_uid(rel)
             if u not in have:
                 have.add(u)
@@ -505,8 +540,8 @@ async def rel_favs_post(body: dict):
         _favs_save(items)
         return {"ok": True, "items": items, "added": added}
 
-    rel = body.get("item") or {}
-    uid = body.get("uid") or _fav_uid(rel)
+    rel = _fav_clean(body.get("item")) or {}
+    uid = str(body.get("uid") or _fav_uid(rel))[:600]
     if body.get("remove"):
         items = [r for r in items if _fav_uid(r) != uid]
     elif uid not in have and rel:
