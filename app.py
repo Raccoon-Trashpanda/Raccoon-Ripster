@@ -320,6 +320,10 @@ _ensure_ffmpeg(config)
 try:
     from ripster.net_ssl import install_httpx_ctx_cache as _httpx_ctx_cache
     _httpx_ctx_cache()
+    # Квота публичного API Deezer (HTTP 200 + error.code 4) — прозрачный повтор
+    # на транспорте httpx для всех мест сразу (ripster/deezer_quota.py).
+    from ripster import deezer_quota as _dzq
+    _dzq.install()
 except Exception as _e:
     print(f"[net_ssl] httpx ctx cache не включён: {_e!r}", flush=True)
 download_history = load_history(HISTORY_FILE)
