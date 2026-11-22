@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import functools
 import re
 import time
 from typing import Optional
@@ -60,8 +61,18 @@ _TITLES_CAP = 500
 
 def tkey(title: str) -> str:
     """Ключ релиза для сверки между каталогами: «X - Single» и «X (Single)» —
-    одна работа, витрины называют её по-разному."""
-    t = re.sub(r"\s*[-–—]\s*(single|ep)\s*$", "", str(title or ""), flags=re.I)
+    одна работа, витрины называют её по-разному.
+
+    Кэш (22.11.2026): дверь личности (feed_filter → two_people → _persons) зовёт
+    tkey заново на всю дискографию артиста для КАЖДОГО релиза — 234 604 вызова на
+    ленту Apple (731 релиз), 4.8 с синхронно в event loop: сервер не отвечал никому.
+    Функция чистая (строка → строка), кэш поведения не меняет."""
+    return _tkey_cached(str(title or ""))
+
+
+@functools.lru_cache(maxsize=131072)
+def _tkey_cached(title: str) -> str:
+    t = re.sub(r"\s*[-–—]\s*(single|ep)\s*$", "", title, flags=re.I)
     t = re.sub(r"\s*\((single|ep)\)\s*$", "", t, flags=re.I)
     return norm(t)
 
