@@ -66,6 +66,19 @@ def install(app, ctx) -> None:
 _REL_CACHE: dict = {}
 _REL_CACHE_FILE = None
 _REL_CACHE_TTL = 20 * 60
+# Фоновое обновление уступает идущим загрузкам (общая квота каталогов — см.
+# runner.downloads_running). Устаревший кэш отдаётся как обычно; совсем старый
+# (> _BG_MAX_DEFER × TTL) обновляется всё равно — иначе на вечно занятом сервере
+# лента застыла бы. Ручное «Обновить» (force) не ждёт никогда.
+_BG_MAX_DEFER = 3
+
+
+def _downloads_busy() -> bool:
+    try:
+        from ripster.runner import downloads_running
+        return downloads_running() > 0
+    except Exception:                                             # noqa: BLE001
+        return False
 _rel_refreshing: set = set()
 
 
@@ -96,7 +109,8 @@ async def _cached_releases(service: str, days: int, force: bool, run):
     now = _time.time()
     if ent and not force and isinstance(ent.get("data"), dict) and ent["data"].get("ok"):
         age = now - float(ent.get("at", 0))
-        if age > _REL_CACHE_TTL and key not in _rel_refreshing:
+        if (age > _REL_CACHE_TTL and key not in _rel_refreshing
+                and not (_downloads_busy() and age < _BG_MAX_DEFER * _REL_CACHE_TTL)):
             _rel_refreshing.add(key)
 
             async def _bg():

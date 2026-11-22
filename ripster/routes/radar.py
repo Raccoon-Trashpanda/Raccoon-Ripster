@@ -53,6 +53,19 @@ router = APIRouter()
 _s: dict = {}
 
 _CACHE_TTL = 900          # 15 min — a new episode/upload is not a per-second event
+# Фоновое обновление уступает идущим загрузкам (общая квота каталогов — см.
+# runner.downloads_running). Устаревший кэш отдаётся как обычно; совсем старый
+# (> _BG_MAX_DEFER × TTL) обновляется всё равно — иначе на вечно занятом сервере
+# лента застыла бы. Ручное «Обновить» (force) не ждёт никогда.
+_BG_MAX_DEFER = 3
+
+
+def _downloads_busy() -> bool:
+    try:
+        from ripster.runner import downloads_running
+        return downloads_running() > 0
+    except Exception:                                             # noqa: BLE001
+        return False
 _cache: dict = {}         # key -> (ts, payload)
 _refreshing: set = set()  # keys with a background refresh already in flight
 
@@ -565,7 +578,8 @@ def _serve_or_refresh(key: str, builder):
     ts, payload = hit
     if (time.time() - ts) < _CACHE_TTL:
         return _refilter(key, ts, payload)
-    if key not in _refreshing:
+    if key not in _refreshing and not (_downloads_busy()
+                                       and (time.time() - ts) < _BG_MAX_DEFER * _CACHE_TTL):
         _refreshing.add(key)
 
         async def _bg():
