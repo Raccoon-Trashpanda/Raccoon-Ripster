@@ -1845,14 +1845,10 @@ def _takeover_stale_server(host: str, port: int) -> bool:
         return True                       # container 0.0.0.0 etc. — don't interfere
 
     def _can_bind() -> bool:
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            s.bind((host, port)); return True
-        except OSError:
-            return False
-        finally:
-            s.close()
+        # Эксклюзивная проба (ripster/port_bind.py): с SO_REUSEADDR на Windows
+        # проба проходила даже на ЗАНЯТОМ порту (замер 22.11.2026).
+        from ripster.port_bind import can_bind
+        return can_bind(host, port)
 
     if _can_bind():
         return True
@@ -1956,4 +1952,11 @@ if __name__ == "__main__":
         print(f"[самопроверка] не выполнилась: {type(_e).__name__}: {_e}", flush=True)
     if not _takeover_stale_server(host, port):
         sys.exit(0)                       # a same/newer Ripster already owns the port
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+    # Один порт — один владелец: эксклюзивный сокет; пока предыдущий экземпляр его
+    # не отпустил (рестарт) — ждём, а не садимся вторым слушателем.
+    from ripster.port_bind import bind_exclusive
+    _sock = bind_exclusive(host, port, wait_s=30.0)
+    if _sock is None:
+        print(f"  ✗ порт {port} так и не освободился за 30 с — второй экземпляр не запускаю", flush=True)
+        sys.exit(3)
+    uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning")).run(sockets=[_sock])
