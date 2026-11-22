@@ -315,6 +315,13 @@ config           = ConfigService(_load_config(CONFIG_FILE, TOKENS_DIR))
 # и спектрограммы/Coder/транскод плавающе падают «ffmpeg не найден» (18.09.2026).
 from ripster.ffmpeg_path import ensure_ffmpeg_on_path as _ensure_ffmpeg
 _ensure_ffmpeg(config)
+# Один SSL-контекст на httpx-клиенты: создание клиента грузило CA-бандл прямо в
+# event loop (0.15–0.35 с на клиент, ~200 мест) — ripster/net_ssl.py.
+try:
+    from ripster.net_ssl import install_httpx_ctx_cache as _httpx_ctx_cache
+    _httpx_ctx_cache()
+except Exception as _e:
+    print(f"[net_ssl] httpx ctx cache не включён: {_e!r}", flush=True)
 download_history = load_history(HISTORY_FILE)
 watchlist        = load_watchlist(WATCHLIST_FILE)
 

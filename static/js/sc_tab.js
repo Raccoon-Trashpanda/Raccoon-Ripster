@@ -1566,11 +1566,29 @@ async function _radarLoadReleases(force = false) {
 
   // Через туннель долгий источник сервер досчитывает фоном и отвечает
   // {pending:true} (ripster/tunnel_early.py) — повторяем, пока не придёт итог.
+  // Через туннель (serveo) долгий ответ рвётся страницей 502 — это HTML, не JSON.
+  // r.json() на ней в Safari бросает «The string did not match the expected
+  // pattern», и этот сырой английский текст (по разу на источник, через «; »)
+  // уходил владельцу в уведомление (скрин IMG_9178, 15.11.2026). Проверяем тип
+  // ответа, один раз повторяем, иначе — понятная причина на языке интерфейса.
+  const _getJson = async (url) => {
+    for (let attempt = 0; ; attempt++) {
+      let r = null;
+      try { r = await fetch(url); } catch (e) { r = null; }
+      const ct = (r && r.headers.get('content-type')) || '';
+      if (r && ct.includes('json')) return r.json();
+      if (attempt >= 1) {
+        const st = r ? r.status : 0;
+        return {ok: false, releases: [], error: t('rs.src_link_fail').replace('{status}', st ? ' ' + st : '')};
+      }
+      await new Promise(res => setTimeout(res, 2500));
+    }
+  };
   const _fetchSrc = async (url) => {
-    let d = await fetch(url).then(r => r.json());
+    let d = await _getJson(url);
     for (let i = 0; i < 6 && d && d.pending && _radarScan === scan; i++) {
       await new Promise(res => setTimeout(res, 3000));
-      d = await fetch(url).then(r => r.json());
+      d = await _getJson(url);
     }
     return d;
   };
