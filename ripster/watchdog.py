@@ -178,6 +178,81 @@ async def _tick(name: str, alive_fn, revive_fn, blocked_fn) -> None:
             st.update({"tries": 0, "next_try": 0.0})
 
 
+# ── Самопроверка: этот ли процесс отвечает на своём порту ────────────────────
+# 22.11.2026: экземпляр перестал принимать соединения (слушающий сокет uvicorn
+# умер, на Windows так бывает после ошибки в accept), но процесс ЖИЛ: event loop
+# крутил фон, сторож туннеля переподнял ssh и держал адрес serveo — новый
+# экземпляр (его поднял boot-оркестратор) не мог встать туннелем, два процесса
+# параллельно писали состояние. Признаки зомби (по /api/ping с меткой экземпляра):
+#   • ответил ЧУЖОЙ экземпляр → порт обслуживает другой: гасим свой туннель и
+#     выходим БЕЗ сброса состояния (иначе затрём свежие файлы рабочего);
+#   • соединение ОТКЛОНЕНО N раз подряд → наш сокет мёртв: штатный самоперезапуск.
+# Таймаут зомби не считается: его даёт и собственный занятый event loop.
+_self: dict = {"id": "", "port": 0, "on_dead": None, "on_superseded": None,
+               "refused": 0, "grace_until": 0.0}
+_SELF_REFUSED_LIMIT = 3
+_SELF_GRACE_S = 90.0
+
+
+def set_self_identity(instance_id: str, port: int, on_dead_socket, on_superseded) -> None:
+    _self.update(id=instance_id, port=int(port or 0), on_dead=on_dead_socket,
+                 on_superseded=on_superseded, refused=0,
+                 grace_until=time.time() + _SELF_GRACE_S)
+
+
+def _probe_self(port: int, timeout: float = 5.0) -> tuple[str, str]:
+    """→ ("ok", instance) | ("refused", "") | ("timeout", "") | ("error", why)."""
+    import json as _json
+    import socket as _socket
+    import urllib.error
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=timeout) as r:
+            d = _json.loads(r.read().decode("utf-8", "replace") or "{}")
+        return "ok", str(d.get("instance") or "")
+    except urllib.error.URLError as e:
+        reason = getattr(e, "reason", e)
+        if isinstance(reason, ConnectionRefusedError) or "10061" in str(reason):
+            return "refused", ""
+        if isinstance(reason, (_socket.timeout, TimeoutError)):
+            return "timeout", ""
+        return "error", str(reason)[:80]
+    except (_socket.timeout, TimeoutError):
+        return "timeout", ""
+    except ConnectionRefusedError:
+        return "refused", ""
+    except Exception as e:                                        # noqa: BLE001
+        return "error", f"{type(e).__name__}"
+
+
+async def _self_check(now: float) -> None:
+    if not _self["id"] or not _self["port"] or now < _self["grace_until"]:
+        return
+    state, inst = await asyncio.to_thread(_probe_self, _self["port"])
+    if state == "ok":
+        _self["refused"] = 0
+        if inst and inst != _self["id"]:
+            await _say("этот процесс больше не обслуживает порт — его держит другой "
+                       "экземпляр Рипстера; гашу свой туннель и выхожу", "error")
+            fn = _self.get("on_superseded")
+            if fn:
+                fn()
+        return
+    if state == "refused":
+        _self["refused"] += 1
+        if _self["refused"] >= _SELF_REFUSED_LIMIT:
+            _self["refused"] = 0
+            _self["grace_until"] = time.time() + 600      # не дёргать повторно, пока идёт рестарт
+            await _say(f"порт {_self['port']} не принимает соединения "
+                       f"{_SELF_REFUSED_LIMIT} проверки подряд, а процесс жив — сокет "
+                       f"сервера умер; перезапускаюсь штатно", "error")
+            fn = _self.get("on_dead")
+            if fn:
+                fn()
+        return
+    # timeout/error — не признак зомби (свой занятый event loop, сеть) — счётчик не трогаем
+
+
 def revive_recent(name: str = "Apple-враппер", window: float = 180.0) -> bool:
     """Сторож поднимал `name` за последние `window` секунд.
 
@@ -204,4 +279,8 @@ async def run() -> None:
                 await _tick(name, a, r, b)
             except Exception as e:
                 print(f"[watchdog] {name}: {type(e).__name__}: {e}", flush=True)
+        try:
+            await _self_check(time.time())
+        except Exception as e:
+            print(f"[watchdog] self-check: {type(e).__name__}: {e}", flush=True)
         await asyncio.sleep(_FIRST_DELAY)

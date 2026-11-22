@@ -849,6 +849,20 @@ async def lifespan(app: FastAPI):
     try:
         from ripster import watchdog as _wd
         _wd.install(config, broadcast)
+
+        def _superseded_exit():
+            # Порт обслуживает ДРУГОЙ экземпляр: состояние НЕ сбрасываем (затёрли бы
+            # свежие файлы рабочего процесса), только гасим свой туннель и уходим.
+            try:
+                from ripster.routes.guest import stop_for_restart as _stop_tunnel
+                _stop_tunnel()
+            except Exception:
+                pass
+            print("[lifecycle] superseded: другой экземпляр держит порт — выхожу без сброса состояния", flush=True)
+            os._exit(0)
+        _wd.set_self_identity(_INSTANCE_ID, int(os.environ.get("RIPSTER_PORT") or 7799),
+                              on_dead_socket=lambda: _spawn_restart(0.4),
+                              on_superseded=_superseded_exit)
         asyncio.create_task(_wd.run())
     except Exception as _e:
         print(f'[сторож] не запущен: {type(_e).__name__}: {_e}', flush=True)
@@ -1055,9 +1069,15 @@ _app_auth.add_public_path("/api/config/reload")
 # Unauthenticated liveness/identity probe. The launcher hits this to tell OUR
 # server apart from a foreign app squatting the port (so it can pick a free port
 # instead of opening a window onto the wrong app). Returns no secrets.
+# Метка ЭТОГО процесса (не PID — /api/ping публичный): сторож сверяет, что на
+# своём порту отвечает именно он, а не соседний экземпляр (зомби-разбор 22.11.2026).
+import uuid as _uuid
+_INSTANCE_ID = _uuid.uuid4().hex[:12]
+
+
 @app.get("/api/ping")
 async def _ping():
-    return {"app": "ripster", "version": RELEASE_VERSION}
+    return {"app": "ripster", "version": RELEASE_VERSION, "instance": _INSTANCE_ID}
 
 
 @app.get("/api/selfcheck")
