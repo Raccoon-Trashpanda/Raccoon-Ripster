@@ -245,8 +245,9 @@ async function playLocalMix(dir, meta = {}, startPath = '') {
   toast(t('lib.mix_loading'), 'var(--muted)', '', 1800);
   let d;
   try {
-    const r = await fetch('/api/localmix?dir=' + encodeURIComponent(dir));
-    d = await r.json();
+    // через api(): HTML-страница 502 туннеля не превращается в сырое «string did
+    // not match the expected pattern» в уведомлении (аудит 22.11.2026)
+    d = await api('GET', '/api/localmix?dir=' + encodeURIComponent(dir));
   } catch (e) {
     toast(t('lib.mix_fail') + (e.message || ''), 'var(--red)'); return;
   }

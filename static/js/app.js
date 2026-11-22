@@ -1330,9 +1330,8 @@ async function fetchTags() {
   if(!url){ toast('Enter a URL','var(--red)'); return; }
   document.getElementById('tag-result').innerHTML = `<div class="empty-state" style="height:120px"><div class="empty-icon" style="font-size:28px">⏳</div><div>Fetching from Apple Music API…</div></div>`;
   try {
-    const r = await fetch(`/api/meta?url=${encodeURIComponent(url)}`);
-    if(!r.ok){ const err=await r.json(); throw new Error(errText(err.detail)||'Failed'); }
-    const meta = await r.json();
+    // через api(): не-JSON ответ (502 туннеля) → понятная ошибка, не сырой текст браузера
+    const meta = await api('GET', `/api/meta?url=${encodeURIComponent(url)}`);
     renderMeta(meta);
   } catch(e) {
     document.getElementById('tag-result').innerHTML = `<div class="empty-state" style="height:120px"><div class="empty-icon" style="font-size:28px">⚠️</div><div class="empty-text">${esc(e.message)}</div></div>`;
