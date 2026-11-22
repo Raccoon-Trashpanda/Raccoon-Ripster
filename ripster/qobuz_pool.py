@@ -59,8 +59,14 @@ def health_rank(acct: dict) -> int:
     try:
         from ripster import qobuz_accounts as _qa
         from ripster import retired_credentials as _retired
+        from ripster import account_demote as _demote
         secret = _qa.account_secret(acct)
         if _retired.is_retired("qobuz_account", secret):
+            return 3
+        # Забанена на живой загрузке только что (см. account_demote): временно
+        # непригодна, чтобы СЛЕДУЮЩАЯ задача не спотыкалась о неё. Срок короткий —
+        # по истечении слот снова пробуется.
+        if _demote.active("qobuz:" + secret):
             return 3
         info = _qa.known(secret)
         if not info:
@@ -158,6 +164,46 @@ def better_account_untried(tried: list, config: dict) -> bool:
     if worst is None:
         return False
     return any(health_rank(a) < worst for i, a in enumerate(accounts) if i not in done)
+
+
+def _demote_key(acct: dict) -> str:
+    from ripster import qobuz_accounts as _qa
+    secret = _qa.account_secret(acct)
+    return ("qobuz:" + secret) if secret else ""
+
+
+def demote_slot(slot: int, config: dict, seconds: float = 0.0) -> None:
+    """Отправить слот в хвост ротации: сервис забанил эту учётку на живой
+    загрузке. `account_fallback.note_ban` зовёт это для последней отказавшей
+    учётки, чтобы СЛЕДУЮЩАЯ задача начинала с живой (мандат «как часы», 15.11)."""
+    try:
+        accounts = _configured_accounts(config)
+        if not (0 <= slot < len(accounts)):
+            return
+        from ripster import account_demote as _demote
+        key = _demote_key(accounts[slot])
+        if not key:
+            return
+        if seconds and seconds > 0:
+            _demote.demote(key, seconds)
+        else:
+            _demote.demote(key)
+    except Exception:       # noqa: BLE001
+        pass
+
+
+def clear_slot(slot: int, config: dict) -> None:
+    """Снять демоцию со слота (учётка снова успешно скачала)."""
+    try:
+        accounts = _configured_accounts(config)
+        if not (0 <= slot < len(accounts)):
+            return
+        from ripster import account_demote as _demote
+        key = _demote_key(accounts[slot])
+        if key:
+            _demote.clear(key)
+    except Exception:       # noqa: BLE001
+        pass
 
 
 def pool_enabled(config: dict) -> bool:

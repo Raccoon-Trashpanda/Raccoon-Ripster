@@ -122,7 +122,14 @@ _RE_NO_RETRY = _re.compile(
     # Beatport: у аккаунта нет активной подписки. Английское `subscription` выше
     # русский вердикт движка не ловит — 14.10.2026 сводка насчитала два прогона
     # по 15/45/120 с ради того же «Продли подписку». Якорь по строке result.error.
-    r'нет\s+активной\s+подписки',
+    r'нет\s+активной\s+подписки|'
+    # Бан САМОЙ учётки сервисом (Qobuz «Account is blocked», 15.11.2026). Повтор
+    # на ТОЙ ЖЕ забанённой учётке даст ровно то же — три прогона по 15/45/120 с
+    # впустую, а задача тем временем НЕ доходит до перебора пула (он живёт в
+    # терминальной ветке). Помечаем no-retry, чтобы сразу уйти на следующую
+    # учётку (reason `banned` в account_fallback.RETRY_WITH_NEXT_ACCOUNT). Якорь
+    # по вердикту engines/qobuz.py, реально попадающему в result.error.
+    r'account\s+is\s+blocked|бан\s+аккаунт',
     _re.I,
 )
 _MAX_AUTO_RETRIES = 3
@@ -239,6 +246,18 @@ _PARTIAL_REASON_PATTERNS = [
                                r"ImportError:|DLL load failed", _re.I)),
     ("decryption", _re.compile(r"Decryption is not available|AAC.*wrapper|"
                                r"-1002|AUDIO-SESSION-KEY", _re.I)),
+    # Бан САМОЙ учётки сервисом (Qobuz «Account is blocked», 15.11.2026). Стоит
+    # ДО entitlement/region/session намеренно: вердикт содержит слова «права» и
+    # «регион» (в форме отрицания — «а не права на релиз и не регион»), и без
+    # раннего якоря мог бы ложно уйти в entitlement/region. Это НЕ права на релиз
+    # и НЕ гео: забанена учётка целиком, сосед по пулу ответит иначе → отдельный
+    # токен, который account_fallback.RETRY_WITH_NEXT_ACCOUNT уводит на следующую
+    # учётку. Раньше ни один паттерн не совпадал и отказ уходил в `postprocess`,
+    # то есть перебор пула НЕ запускался вовсе (жалоба владельца 15.11).
+    ("banned",     _re.compile(r"account\s+is\s+blocked|account.{0,3}blocked|"
+                               r"account\s+(?:suspended|banned|disabled)|"
+                               r"бан\s+аккаунт|аккаунт\w*\s+заблокир|"
+                               r"учётк\w*\s+заблокирован", _re.I)),
     # Отказ ПО ПРАВАМ аккаунта — не гео-лок. Стоит ДО "region" намеренно:
     # 403-на-потоке Beatport («аккаунту не хватает прав») не совпадает ни с одним
     # паттерном ниже, доезжал до финального `return "region" if permanent else ...`
@@ -278,10 +297,14 @@ _PARTIAL_REASON_PATTERNS = [
     # попадали → причина уходила в no-flac/postprocess, и пул НЕ пробовал учётку из
     # другой страны. Только точные формулировки: голое «регион» встречается в логах
     # Apple про витрины и дало бы ложный region.
+    # 16.11.2026: Qobuz-гео раньше сюда НЕ попадал и перебор учёток молчал.
     ("region",     _re.compile(r"not available in your country|region|"
                                r"unavailable in|geo|Territory\s+Restricted|"
                                r"from your current country|гео-?блок|"
-                               r"not streamable|territor|недоступн\w*\s+в\s+регионе|"
+                               r"not streamable|not\s+available\s+(?:to|for)\s+stream|"
+                               r"territor|недоступн\w*\s+в\s+регионе|"
+                               r"недоступн\w*\s+для\s+скачивания|недоступно\s+позиц|"
+                               r"гео-?\s*/?\s*лиценз|"
                                r"закрыт\w*\s+для\s+страны", _re.I)),
     # 24.09.2026: «no-flac» рождался только из АНГЛИЙСКОЙ строки deemix, а до
     # классификатора доезжает `msg` — уже переводной вердикт движка
@@ -300,11 +323,11 @@ _PARTIAL_REASON_PATTERNS = [
 def _classify_partial_reason(log_text: str, permanent: bool) -> str:
     """Return a short canonical reason token for a partial download.
 
-    Tokens: deps | decryption | entitlement | session | region | no-flac | removed |
-    unavailable | postprocess.
+    Tokens: deps | decryption | banned | entitlement | session | region | no-flac |
+    removed | unavailable | postprocess.
 
-    Three of them (entitlement, region, session) also decide whether the task gets
-    retried on the NEXT account of the same service — see
+    Four of them (entitlement, region, session, banned) also decide whether the task
+    gets retried on the NEXT account of the same service — see
     ripster/account_fallback.RETRY_WITH_NEXT_ACCOUNT. A wording that fails to match
     here doesn't just show the wrong message: it silently disables the whole
     account pool for that failure.

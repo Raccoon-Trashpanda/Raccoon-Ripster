@@ -130,18 +130,20 @@ INSTALLERS: list[Installer] = [
         title="FFmpeg + ffprobe (Apple-ремукс)",
         trigger="Setup → «ffmpeg»; ripster.setup.install_ffmpeg_windows",
         kind="archive",
-        url="https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
-        pin="rolling:gyan release-essentials",
-        sha256="",
-        hash_source="none-published",   # .sha512 у gyan отдаёт 404-страницу
+        url="https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip",
+        pin="9.1",
+        sha256="b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+        hash_source="pinned",           # версионный архив неизменяем, gyan публикует .sha256
         target="tools/ffmpeg.exe, tools/ffprobe.exe",
         timeout_s=DOWNLOAD_TIMEOUT,
         msg_key="setup.err.ffmpeg",
         verify=("{exe}", "-version"),
-        note="Хэш закрепить НЕЧЕМ: gyan.dev пересобирает `release-essentials` "
-             "регулярно, любое записанное значение завтра станет ложным ожиданием "
-             "(25.09.2026 в реестре лежал фейковый плейсхолдер — убран, это ломало "
-             "бы установку). Страж проверяет живость URL и исполняемость бинаря.",
+        note="22.11.2026: закреплён ВЕРСИОННЫЙ архив (packages/ffmpeg-9.1-…), а не "
+             "плавающий `release-essentials`, который gyan пересобирает (на нём хэш "
+             "закрепить было нечем). Та же версия, что в установщике "
+             "(tools/build_installer.py FFMPEG_VERSION) и на ПК разработки; хэш "
+             "сверен с опубликованным .sha256 и пересчитан локально. Меняя версию — "
+             "url, pin и sha256 вместе, плюс A/B бит-в-бит."
     ),
     Installer(
         id="node",

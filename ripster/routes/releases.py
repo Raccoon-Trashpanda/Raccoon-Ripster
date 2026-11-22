@@ -567,17 +567,50 @@ async def _deezer_user_id(arl: str) -> str:
         return ""
 
 
+# Публичный API Deezer: 50 запросов за 5 с, превышение приходит как HTTP 200 с
+# {"error": {"code": 4, "message": "Quota limit exceeded"}} — _get_retry его не
+# видит (повторяет только 5xx). Скан на ~400 артистов с параллелизмом 10 пробивал
+# лимит, и треть ответов молча становилась «у артиста нет релизов»: два скана
+# подряд одним кодом давали 116 и 97 релизов (замер 22.11.2026: из 150 запросов
+# 50 — code 4). Поэтому code 4 повторяем с паузой на окно лимита.
+_DZ_QUOTA_CODE = 4
+_DZ_QUOTA_TRIES = 5
+_DZ_QUOTA_WAIT_S = 2.0
+_dz_quota_failed = 0          # счётчик артистов, не добранных и после повторов
+
+
+async def _deezer_get_json(c: httpx.AsyncClient, url: str, **kw) -> dict:
+    """GET к api.deezer.com с повтором на исчерпанную квоту. Возвращает JSON;
+    если квота так и не отпустила — JSON с ошибкой (вызывающий решает сам)."""
+    j: dict = {}
+    for attempt in range(_DZ_QUOTA_TRIES):
+        r = await _get_retry(c, url, tries=2, **kw)
+        try:
+            j = r.json() or {}
+        except Exception:                                         # noqa: BLE001
+            return {}
+        err = j.get("error") if isinstance(j, dict) else None
+        if not (isinstance(err, dict) and err.get("code") == _DZ_QUOTA_CODE):
+            return j
+        await asyncio.sleep(_DZ_QUOTA_WAIT_S * (attempt + 1))
+    return j
+
+
 async def _deezer_fetch_artist(sem: asyncio.Semaphore, c: httpx.AsyncClient,
                                artist: dict, cutoff: str) -> list[dict]:
+    global _dz_quota_failed
     async with sem:
         try:
             aid = str(artist.get("id") or "")
             if not aid:
                 return []
-            r = await _get_retry(c, f"https://api.deezer.com/artist/{aid}/albums",
-                                 params={"limit": 50}, tries=2)
+            j = await _deezer_get_json(c, f"https://api.deezer.com/artist/{aid}/albums",
+                                       params={"limit": 50})
+            if isinstance(j.get("error"), dict):
+                _dz_quota_failed += 1
+                return []
             out = []
-            for alb in (r.json().get("data") or []):
+            for alb in (j.get("data") or []):
                 date = str(alb.get("release_date") or "")[:10]
                 if not date or date < cutoff:
                     continue
@@ -623,9 +656,8 @@ async def _scan_deezer(days: int = 30):
         async with httpx.AsyncClient(timeout=_TIMEOUT) as c:
             index = 0
             while True:
-                r = await _get_retry(c, f"https://api.deezer.com/user/{uid}/artists",
-                                     params={"limit": 100, "index": index})
-                j = r.json() or {}
+                j = await _deezer_get_json(c, f"https://api.deezer.com/user/{uid}/artists",
+                                           params={"limit": 100, "index": index})
                 if j.get("error"):
                     return {"ok": False,
                             "error": f"Deezer API: {str(j.get('error'))[:120]}", "releases": []}
@@ -663,7 +695,13 @@ async def _scan_deezer(days: int = 30):
                                       "found": found_so_far[0], "service": "deezer"})
                 return res
 
+            global _dz_quota_failed
+            _dz_quota_failed = 0
             batches = await asyncio.gather(*[_fetch_one(a) for a in artists])
+        if _dz_quota_failed:
+            print(f"[radar] deezer: {_dz_quota_failed} of {total} artists not fetched "
+                  f"(Deezer error after {_DZ_QUOTA_TRIES} tries) - their releases are "
+                  f"missing from this scan", flush=True)
 
         releases: list[dict] = []
         seen: set[str] = set()

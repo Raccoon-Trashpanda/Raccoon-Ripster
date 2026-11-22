@@ -29,7 +29,8 @@
       title: item.title || '',
       album: item.album || '',
       durMs: Number(item.duration || item.dur || item.length || 0),
-      playedMs: 0
+      playedMs: 0,
+      _lastSec: null
     };
   }
 
@@ -39,11 +40,18 @@
     if (!audio) return;
     var curSec = audio.currentTime || 0;
     var durSec = audio.duration || 0;
-    _cur.playedMs = Math.max(_cur.playedMs, curSec * 1000);
+    // Копим РЕАЛЬНО наигранное время: засчитываем только естественные шаги (0<Δ≤2с).
+    // Перемотка даёт большой скачок/откат — его НЕ прибавляем, иначе seek на ≥50%
+    // мгновенно слал бы ложный скроббл (прослушали пару секунд — «засчитано целиком»).
+    if (_cur._lastSec != null) {
+      var d = curSec - _cur._lastSec;
+      if (d > 0 && d <= 2) _cur.playedMs += d * 1000;
+    }
+    _cur._lastSec = curSec;
 
-    var pctPlayed = durSec > 0 ? (curSec / durSec * 100) : 0;
-    var secPlayed = curSec;
-    if (pctPlayed >= _THRESHOLD_PCT || secPlayed >= _THRESHOLD_SEC) {
+    var playedSec = _cur.playedMs / 1000;
+    var pctPlayed = durSec > 0 ? (playedSec / durSec * 100) : 0;
+    if (pctPlayed >= _THRESHOLD_PCT || playedSec >= _THRESHOLD_SEC) {
       _send();
     }
   }

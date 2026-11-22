@@ -499,7 +499,12 @@ async function refreshAppleAuthStatus() {
 }
 
 async function loadSpotifyStatus() {
-  const r = await api('GET','/api/spotify/status');
+  // Икота туннеля: api() может отклониться (502/таймаут). Без обёртки reject
+  // всплывал как необработанный на #/releases (лог [ui] JS promise, 15.11.2026).
+  // Как в loadSpotifyRadarStatus — ловим и честно показываем «не подключён».
+  let r;
+  try { r = await api('GET','/api/spotify/status'); }
+  catch { const el = document.getElementById('sp-name'); if (el) el.textContent = t('sp.not_connected'); return; }
   S._spStatus = r;  // cache for _syncReleasesSettingsTab
   const nameEl  = document.getElementById('sp-name');
   const emailEl = document.getElementById('sp-email');

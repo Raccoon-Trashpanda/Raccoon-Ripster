@@ -762,8 +762,11 @@ async def install_ffmpeg_windows() -> None:
     await ilog("📦 Downloading FFmpeg (portable, no admin)…")
     tools_dir = _base_dir / "tools"
     tools_dir.mkdir(exist_ok=True)
-    URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
-    tmp = Path(tempfile.gettempdir()) / "ffmpeg-release-essentials.zip"
+    # Ссылка — из реестра (installers_manifest): там закреплена проверенная версия
+    # и её sha256; download_file сверяет хэш по iid="ffmpeg".
+    from ripster.installers_manifest import by_id as _by_id
+    URL = _by_id("ffmpeg").url
+    tmp = Path(tempfile.gettempdir()) / URL.rsplit("/", 1)[-1]
     await ilog(f"   URL: {URL}", "stdout")
     ok = await download_file(URL, tmp, "FFmpeg (essentials)", iid="ffmpeg")
     if not ok:

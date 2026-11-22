@@ -430,6 +430,12 @@ body{height:100%;margin:0}
    Десктопный узко-оконный хак бара (min-width + overflow-x:auto выше) здесь
    НЕ трогаем: он остаётся за мышью, и регресс на 900px это меряет. */
 html.touch{min-width:0;overflow-x:hidden}
+/* «Без острых углов» на мобиле: каждая вьюха со своим overflow:auto могла ехать
+   вбок, если внутри оказывался элемент шире экрана (симптом — «станции ездят по
+   горизонтали»). На сенсоре запрещаем горизонтальный дрифт на уровне секции;
+   вертикальный скролл цел, а намеренные внутренние скроллеры (.st-artrow,
+   .code-block и пр.) — это ДЕТИ, их overflow-x не трогается. */
+html.touch .view{overflow-x:hidden!important}
 html.touch body{min-width:0}
 html.touch .app{width:100%;min-width:0;grid-template-columns:minmax(0,1fr);
   grid-template-rows:48px minmax(0,1fr)}
@@ -606,6 +612,12 @@ body:has(#preview-player.visible) .sidebar{padding-bottom:72px}
 
 /* ── INPUTS ── */
 input,select,textarea{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:9px 12px;color:var(--text);font-family:var(--font);font-size:13px;outline:none;transition:border-color .15s;width:100%}
+/* Зум при фокусе на поле — это touch-поведение WebKit при шрифте <16px, НЕ зависит
+   от ширины экрана (ловится и на планшете/широком touch). Старое правило было
+   спрятано в @media(max-width:699px) и мимо таких случаев. Привязка к html.touch
+   гарантирует 16px на ЛЮБОМ сенсорном устройстве — страницу больше не «зумит». */
+html.touch input:not([type=checkbox]):not([type=radio]):not([type=range]),
+html.touch select,html.touch textarea{font-size:16px!important}
 input:focus,select:focus,textarea:focus{border-color:rgba(192,132,160,.6);box-shadow:0 0 0 3px rgba(192,132,160,.12)}
 input::placeholder{color:var(--muted);font-size:12px}
 /* Radio/checkbox must NOT inherit the full-width text-input styling above —
@@ -3233,6 +3245,12 @@ body:has(#fullscreen-player.open) #rip-voice-btn{ display:none !important; }
   to   { translate:6% 3%; }
 }
 .st-rugcard:hover .st-rug-grid { animation-duration:9s; }
+/* Телефон: жанровые «ковры» — 2 в ряд и компактнее, иначе шли змейкой по одной
+   карточке в столбик (жалоба владельца 15.11.2026). Пропорция сохраняется через
+   aspect-ratio; .st-sec-b и артист-карусель .st-artcard НЕ трогаем. */
+@media (max-width: 480px) {
+  .st-rugcard { width: calc(50% - 3.5px); height: auto; aspect-ratio: 214 / 236; }
+}
 .st-rug-shade { position:absolute; inset:0; z-index:1; pointer-events:none;
   background:linear-gradient(180deg, rgba(0,0,0,.05) 0%, rgba(0,0,0,.15) 45%, rgba(0,0,0,.82) 100%); }
 .st-bigplay {
@@ -3265,13 +3283,29 @@ body:has(#fullscreen-player.open) #rip-voice-btn{ display:none !important; }
                border-radius:16px; overflow:hidden; }
 .st-hero-art .st-bigplay { width:58px; height:58px; font-size:22px; }
 .st-hero-txt { display:flex; flex-direction:column; gap:6px; min-width:0; }
-.st-hero-t { font-size:21px; font-weight:700; line-height:1.2; }
-.st-hero-sub { font-size:12px; color:var(--muted); line-height:1.35; }
+.st-hero-t { font-size:21px; font-weight:700; line-height:1.2;
+             overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
+.st-hero-sub { font-size:12px; color:var(--muted); line-height:1.35;
+               overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
 .st-hero-cfg { position:absolute; right:16px; top:16px; padding:6px 13px;
                border-radius:999px; font-size:11.5px; cursor:pointer; font-family:inherit;
                background:transparent; color:var(--muted); border:1px solid var(--border); }
 .st-hero-cfg:hover, .st-hero-cfg.on { color:var(--text); border-color:var(--border2); }
 .st-hero-panel { margin-top:14px; padding-top:13px; border-top:1px solid var(--border); }
+/* «Моя волна» на узком экране: арт меньше, кнопка «Настроить волну» уходит ПОД
+   hero (а не наезжает на текст), заголовок/подпись усечены многоточием — текст
+   больше не вылезает за зону кнопки и не раздувает станции вширь. */
+@media(max-width:699px){
+  .st-hero{ padding:14px; }
+  .st-hero-go{ gap:14px; }
+  .st-hero-art{ width:84px; height:84px; border-radius:14px; }
+  .st-hero-art .st-bigplay{ width:44px; height:44px; font-size:18px; }
+  .st-hero-t{ font-size:18px; }
+  .st-hero-cfg{ position:static; display:inline-flex; align-items:center;
+                margin-top:12px; right:auto; top:auto; }
+  #view-stations > *{ min-width:0; }
+  .view{ overflow-x:hidden !important; }
+}
 .st-knobs-in { display:block; }
 
 /* ── Ряд круглых карточек артистов: лицо вместо чипа с цифрами ──────────────

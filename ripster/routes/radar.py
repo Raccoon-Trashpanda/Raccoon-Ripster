@@ -434,13 +434,23 @@ async def hidden_view() -> dict:
     но владелец о ней не знает и не может сказать «это мой». Здесь видно и кто
     решил — автомат («авто: …») или он сам («хозяин: …»).
     """
-    entries = _s.get("watchlist") or []
-    rows = _ident.hidden_cards(entries)
-    rep = _ident.summary(entries)
+    # Только чтение, но ~2 с CPU (summary ≈0.9 с по вишлисту + отчёт аудита):
+    # в event loop это замораживало ВЕСЬ сервер — пинг ждал 2.2 с (замер 22.11.2026,
+    # на открытии радара владельца). Считаем в потоке по снимку списка.
+    entries = list(_s.get("watchlist") or [])
+
+    def _compute():
+        rows = _ident.hidden_cards(entries)
+        rep = _ident.summary(entries)
+        return rows, rep, _audit.report()
+    try:
+        rows, rep, audit = await asyncio.to_thread(_compute)
+    except RuntimeError:          # запись поменялась под ногами — один повтор в loop
+        rows, rep, audit = _compute()
     return {"ok": True, "items": rows, "count": len(rows),
             "feedback": _feedback.counts(),
             "auto_hidden": rep.get("auto_hidden") or [],
-            "audit": _audit.report()}
+            "audit": audit}
 
 
 @router.post("/api/identity/audit")

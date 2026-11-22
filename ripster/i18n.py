@@ -96,6 +96,7 @@ FALLBACK: dict[str, str] = {
     "console.ap_fb_miss": "🔁 Apple: {title} — на Qobuz/Tidal/Deezer не нашлось",
     "console.ap_fb_no_id":"🔁 Apple: у релиза нет ISRC/UPC — подтвердить идентичность нечем, вслепую не ищу",
     "console.wrapper_local_sf_retry": "⚠ Ключ не выдан: ссылка в витрине «{frm}», а свой аккаунт в «{to}». Пробую тот же релиз в своей витрине — публичный wrapper для этого не нужен.",
+    "console.wrapper_revived_retry": "⚠ Ключ не выдан, пока Apple-враппер перезапускался. Враппер снова жив — повторяю загрузку сам, перелогин не нужен.",
     "console.wrapper_other_slot": "⚠ Витрина «{frm}» ключ не дала — пробую свой аккаунт в «{to}» (слот {slot}). Публичный wrapper не нужен.",
     # ── transcode / disc organization ─────────────────────────────────────────
     "console.transcode_start":  "⏳ Конвертирую в {label}…",

@@ -166,6 +166,7 @@ async def _tick(name: str, alive_fn, revive_fn, blocked_fn) -> None:
         return
 
     st["tries"] += 1
+    st["reviving_at"] = now         # см. revive_recent(): раннер ждёт подъёма, а не врёт
     await _say(f"{name} упал — поднимаю (попытка {st['tries']} из {_MAX_TRIES})")
     ok = await revive_fn()
     delay = _BACKOFF[min(st["tries"] - 1, len(_BACKOFF) - 1)]
@@ -175,6 +176,20 @@ async def _tick(name: str, alive_fn, revive_fn, blocked_fn) -> None:
         if await alive_fn():
             await _say(f"{name}: поднят", "info")
             st.update({"tries": 0, "next_try": 0.0})
+
+
+def revive_recent(name: str = "Apple-враппер", window: float = 180.0) -> bool:
+    """Сторож поднимал `name` за последние `window` секунд.
+
+    Зачем: рестарт сервера роняет враппер, сторож поднимает его за ~20 с. Задача,
+    попавшая в это окно, получала Invalid CKC и честно-но-ложно объявлялась
+    «сессия протухла — перелогинься» (22.11.2026, гость бота, Mixmag/Oakenfold:
+    ошибка в 08:27:00, враппер поднят в 08:27:10, повтор скачал 16/16). Перелогин
+    в таком случае ещё и вреден — жжёт device-lease. Раннер по этой метке ждёт
+    подъёма и повторяет задачу, вместо отказа."""
+    st = _state.get(name) or {}
+    at = float(st.get("reviving_at") or 0.0)
+    return bool(at) and (time.time() - at) <= window
 
 
 async def run() -> None:

@@ -488,6 +488,58 @@ class _NeedRetry(Exception):
     """Raised to signal a one-shot automatic retry (e.g. OrpheusDL new-settings)."""
 
 
+#: сколько ждать, пока сторож поднимет враппер (подъём занимает ~20 с)
+_WRAPPER_REVIVE_WAIT_S = 60.0
+
+
+async def _wait_wrapper_back(timeout: float = _WRAPPER_REVIVE_WAIT_S) -> bool:
+    """Ждать, пока сессия враппера оживёт, но только если сторож его СЕЙЧАС
+    поднимает (или поднимал только что). Иначе сразу False — мёртвую сессию
+    ожиданием не лечим и честный отказ не задерживаем."""
+    try:
+        from ripster import watchdog as _wd
+        if not _wd.revive_recent():
+            return False
+        from ripster.apple_router import local_wrapper_session_alive as _alive
+    except Exception:
+        return False
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            if await asyncio.to_thread(_alive):
+                return True
+        except Exception:
+            pass
+        await asyncio.sleep(3)
+    return False
+
+
+async def _run_engine_wrapper_aware(task: dict, engine: str, url: str, qid) -> None:
+    """`_run_engine_task`, переживающий подъём враппера сторожем.
+
+    Invalid CKC, пришедший в те секунды, когда сторож поднимает упавший враппер
+    (обычно — сразу после рестарта сервера), — не свойство релиза и не мёртвая
+    сессия. Ждём подъёма и повторяем задачу ОДИН раз; не дождались или повтор
+    снова без ключа — отдаём _NeedAppleFallback дальше, в обычную лестницу."""
+    try:
+        await _run_engine_task(task, engine, url, qid)
+        return
+    except _NeedAppleFallback:
+        if engine != "zhaarey" or task.get("_wrapper_wait_retried"):
+            raise
+        if not await _wait_wrapper_back():
+            raise
+    task["_wrapper_wait_retried"] = True
+    await _broadcast(_i18n.log_event("console.wrapper_revived_retry", level="warn",
+                                     task_id=task.get("id", "")))
+    task["log"] = ["─── auto-retry (wrapper revived) ───"]
+    _revive_task(task)
+    _advance_task(task, TaskStatus.RUNNING)
+    task["progress"] = 0
+    await _broadcast({"type": "queue_update", "queue": _queue_snapshot()})
+    await _run_engine_task(task, engine, url, qid)
+
+
 # gamdl не смог разобрать манифест на лосси-пути (без wrapper'а). Признак именно
 # СТРУКТУРНЫЙ, а не «ошибка вообще»: у выбранного варианта в манифесте Apple нет
 # полей ключей, и повтор того же пути даст ровно тот же отказ.
@@ -1466,7 +1518,10 @@ _PR_FB_SERVICES = ("qobuz", "deezer", "tidal", "yandex", "beatport")
 # релиз снят/недоступен, нет нужного битрейта. Сломанное окружение
 # (deps/decryption/postprocess) — НЕ повод: там чинить надо pip, а не
 # витрину менять.
-_PR_FB_REASONS = ("entitlement", "region", "session", "unavailable",
+# `banned` (15.11.2026): если ВЕСЬ пул учёток сервиса забанен (перебор уже
+# исчерпан и не помог), релиз всё равно надо попытаться взять на другом сервисе —
+# владелец: «задача доделана, если жив хоть какой-то аккаунт в каком-то пуле».
+_PR_FB_REASONS = ("entitlement", "region", "session", "banned", "unavailable",
                   "removed", "no-flac")
 
 
@@ -2513,7 +2568,12 @@ async def _run_engine_task(task: dict, engine_name: str, url: str, quality: str)
             _add_to_history(task)
             return
 
-    if engine_name in ("tidal", "orpheus_beatport"):
+    # deezer добавлен 15.11.2026: deemix, как Tidal/OrpheusDL, на повторе
+    # пропускает уже скачанное по СВОЕМУ имени файла, а наш _apply_rename его
+    # переименовал → повторная постановка готового альбома качала всё заново и
+    # ДВОИЛА треки «_2» (жалоба владельца). Переиспользуем готовые файлы вместо
+    # повторного скачивания, если они ещё на диске.
+    if engine_name in ("tidal", "orpheus_beatport", "deezer"):
         _dup = await asyncio.to_thread(_find_completed_duplicate, url, quality, engine_name)
         if _dup:
             await _reuse_completed_download(task, tid, _dup)
@@ -3104,7 +3164,12 @@ async def _run_engine_task(task: dict, engine_name: str, url: str, quality: str)
 
             if ev.kind is EventKind.PROGRESS:
                 if ev.total and ev.total > 0:
-                    task["progress"] = int((ev.current or 0) / ev.total * 100)
+                    # Потолок 100%: прогресс — это процент, он не может быть
+                    # больше целого. Без min() повтор недокачки (движок заново
+                    # эмитит уже скачанные треки) давал в карточке «120%»
+                    # (15.11.2026, Deezer). Симптом дублей лечим отдельно, но
+                    # ВИДИМОЕ число лгать не должно.
+                    task["progress"] = min(int((ev.current or 0) / ev.total * 100), 100)
                     # Store engine's progress total separately — don't overwrite
                     # meta.trackCount which comes from the API and is the real
                     # track count (Go tool may report steps/segments, not tracks).
@@ -4087,6 +4152,10 @@ async def _run_engine_task(task: dict, engine_name: str, url: str, quality: str)
                     # иначе получим ровно `ripster-runaway-runs`.
                     try:
                         from ripster import account_fallback as _afb
+                        # Бан учётки помним МЕЖДУ задачами: демотируем её в пуле,
+                        # чтобы следующая загрузка начала с живой, а не тратила
+                        # попытку на труп (мандат «как часы», 15.11.2026).
+                        _afb.note_ban(task, engine_name, _fail_reason, _config)
                         if _afb.should_try_next(task, engine_name, _fail_reason, _config):
                             _n = len(_afb.tried_slots(task, engine_name))
                             task["log"].append(
@@ -5028,7 +5097,7 @@ async def run_task(task: dict) -> None:
                 pass
 
         try:
-            await _run_engine_task(task, engine, _first_url, qid)
+            await _run_engine_wrapper_aware(task, engine, _first_url, qid)
         except _NeedAppleFallback:
             if not _apple_public_ok:
                 # Local-only: do NOT salvage via the public wrapper. Surface the

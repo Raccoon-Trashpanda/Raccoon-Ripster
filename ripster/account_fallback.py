@@ -10,6 +10,7 @@
 
     entitlement   у ЭТОЙ учётки нет прав на релиз   → следующая учётка
     region        витрина учётки не отдаёт релиз    → учётка в другой стране
+    banned        сервис забанил САМУ учётку        → следующая учётка
     сеть/враппер  авария на нашей стороне           → НЕ перебирать
 
 Третья строка — не осторожность, а защита: враппер лёг, а мы прогоняем через него
@@ -35,7 +36,15 @@ from __future__ import annotations
 # про ЦЕНУ, а не про правильность: цена — до четырёх лишних попыток
 # (MAX_ACCOUNT_ATTEMPTS), после чего задача всё равно падает. Плата за обратное
 # — постоянно неработающий фоллбэк ради редкого случая. Меняем.
-RETRY_WITH_NEXT_ACCOUNT = frozenset({"entitlement", "region", "session"})
+# `banned` добавлен 15.11.2026. Жалоба владельца: учётка Qobuz, которую сам Qobuz
+# пометил «Account is blocked» (бан ВСЕЙ учётки, не права на релиз и не регион),
+# роняла задачу, НЕ взяв живую учётку из пула. Классификатор отдавал такому отказу
+# `postprocess` (ни один паттерн не совпадал) — а `postprocess` не в этой таблице,
+# значит перебор не начинался вовсе, и при двух банутых и одной живой учётке гость
+# получал ошибку вместо скачивания. Бан — самый сильный повод сменить учётку: он
+# относится к КОНКРЕТНОЙ учётке, сосед по пулу ответит иначе. Та же природа, что
+# `session` (мёртвый токен), поэтому и ведём себя так же.
+RETRY_WITH_NEXT_ACCOUNT = frozenset({"entitlement", "region", "session", "banned"})
 
 # Предел попыток на задачу. Без него перебор превращается в `ripster-runaway-runs`:
 # прогон, который не может закончиться успехом, но продолжает молотить. Считаем
@@ -115,6 +124,28 @@ def _better_account_untried(task: dict, engine_name: str, config: dict) -> bool:
         return bool(fn(tried_slots(task, engine_name), config))
     except Exception:       # noqa: BLE001
         return False
+
+
+def note_ban(task: dict, engine_name: str, reason: str, config: dict) -> None:
+    """Если сервис ЗАБАНИЛ учётку (`reason == "banned"`), демотировать её в пуле,
+    чтобы СЛЕДУЮЩАЯ задача не стартовала с неё снова (мандат владельца 15.11:
+    «переборка должна работать как часы, ни я, ни гости не должны этого
+    ощущать»). Перебор ВНУТРИ задачи уже делает `should_try_next`; это — память
+    между задачами. Демотируем последнюю пробованную учётку: именно она только
+    что получила бан. Пул без `demote_slot` просто ничего не делает."""
+    if reason != "banned":
+        return
+    mod = pool_module(engine_name)
+    fn = getattr(mod, "demote_slot", None)
+    if fn is None:
+        return
+    tried = tried_slots(task, engine_name)
+    if not tried:
+        return
+    try:
+        fn(tried[-1], config)
+    except Exception:       # noqa: BLE001
+        pass
 
 
 def should_try_next(task: dict, engine_name: str, reason: str, config: dict) -> bool:
