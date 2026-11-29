@@ -353,6 +353,77 @@ async def cdn_proxy(request: Request, u: str = "", svc: str = "any",
 
 # ── Qobuz ─────────────────────────────────────────────────────────────────────
 
+_QOBUZ_TOK_CACHE: dict[str, tuple[float, str]] = {}
+
+
+async def _qobuz_login_token(acct: dict, app_id: str) -> str:
+    """Resolve user_auth_token for an email/password Qobuz pool slot (cached 6h)."""
+    import hashlib as _hashlib
+    email = (acct.get("qobuz-email") or "").strip()
+    pwd = acct.get("qobuz-password") or ""
+    if not email or not pwd:
+        return ""
+    now = time.time()
+    hit = _QOBUZ_TOK_CACHE.get(email)
+    if hit and now - hit[0] < 6 * 3600:
+        return hit[1]
+    pwd_hash = _hashlib.md5(pwd.encode()).hexdigest()
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.get(
+                "https://www.qobuz.com/api.json/0.2/user/login",
+                params={"email": email, "password": pwd_hash, "app_id": app_id},
+                headers={"X-App-Id": app_id},
+            )
+            if r.status_code == 200:
+                tok = (r.json().get("user_auth_token") or "").strip()
+                if tok:
+                    _QOBUZ_TOK_CACHE[email] = (now, tok)
+                    return tok
+    except Exception:
+        pass
+    return ""
+
+
+async def _qobuz_token_candidates() -> list[str]:
+    """Return Qobuz auth tokens ordered by subscription health (eligible & active first)."""
+    app_id = (_cfg.get("qobuz-app-id") or "").strip() or "312369995"
+    primary = (_cfg.get("qobuz-auth-token") or "").strip()
+    good: list[str] = []
+    unknown: list[str] = []
+    bad: list[str] = []
+    seen: set[str] = set()
+    try:
+        from ripster import qobuz_accounts as _qa
+        accts = _qa.configured_accounts(_cfg)
+        def _rank(a):
+            info = _qa.known(_qa.account_secret(a))
+            if isinstance(info, dict):
+                return 0 if (info.get("eligible") and not info.get("expired")) else 2
+            return 1
+        for acct in sorted(accts, key=_rank):
+            tok = (acct.get("qobuz-auth-token") or "").strip()
+            if not tok and (acct.get("qobuz-email") or "").strip():
+                tok = await _qobuz_login_token(acct, app_id)
+            if not tok or tok in seen:
+                continue
+            seen.add(tok)
+            info = _qa.known(_qa.account_secret(acct))
+            if isinstance(info, dict):
+                if info.get("eligible") and not info.get("expired"):
+                    good.append(tok)
+                else:
+                    bad.append(tok)
+            else:
+                unknown.append(tok)
+    except Exception:
+        pass
+    out = good + unknown + bad
+    if primary and primary not in seen:
+        out.append(primary)
+    return out
+
+
 @router.get("/api/stream/qobuz/{track_id}")
 async def stream_qobuz(track_id: str, request: Request, format_id: int = 27,
                        name: str = "", artist: str = ""):
@@ -363,42 +434,62 @@ async def stream_qobuz(track_id: str, request: Request, format_id: int = 27,
     import hashlib as _hashlib
 
     app_id = (_cfg.get("qobuz-app-id") or "").strip() or "312369995"
-    token  = (_cfg.get("qobuz-auth-token") or "").strip()
     secret = (_cfg.get("qobuz-secrets") or _cfg.get("qobuz-secret") or "").strip()
+    tokens = await _qobuz_token_candidates()
 
-    if not token:
+    if not tokens:
         raise HTTPException(400, imsg("err.qobuz_no_token", "Qobuz auth-token не настроен (Settings → Qobuz)"))
     if not secret:
         raise HTTPException(400, imsg("err.qobuz_no_secret", "Qobuz secret не настроен (Settings → Qobuz)"))
 
-    ts  = str(int(time.time()))
-    sig = _hashlib.md5(
-        f"trackgetFileUrl"
-        f"format_id{format_id}"
-        f"intentstream"
-        f"track_id{track_id}"
-        f"{ts}{secret}"
-        .encode()
-    ).hexdigest()
-
+    data: dict = {}
+    sample_fallback: dict | None = None
+    last_err: Exception | None = None
     try:
         async with httpx.AsyncClient(timeout=10) as c:
-            r = await c.get(
-                "https://www.qobuz.com/api.json/0.2/track/getFileUrl",
-                params={
-                    "track_id":    track_id,
-                    "format_id":   format_id,
-                    "intent":      "stream",
-                    "request_ts":  ts,
-                    "request_sig": sig,
-                    "app_id":      app_id,
-                },
-                headers={"X-User-Auth-Token": token},
-            )
-            data = r.json()
+            for tok in tokens:
+                ts  = str(int(time.time()))
+                sig = _hashlib.md5(
+                    f"trackgetFileUrl"
+                    f"format_id{format_id}"
+                    f"intentstream"
+                    f"track_id{track_id}"
+                    f"{ts}{secret}"
+                    .encode()
+                ).hexdigest()
+                try:
+                    r = await c.get(
+                        "https://www.qobuz.com/api.json/0.2/track/getFileUrl",
+                        params={
+                            "track_id":    track_id,
+                            "format_id":   format_id,
+                            "intent":      "stream",
+                            "request_ts":  ts,
+                            "request_sig": sig,
+                            "app_id":      app_id,
+                        },
+                        headers={"X-User-Auth-Token": tok},
+                    )
+                    cand = r.json()
+                except Exception as e:
+                    last_err = e
+                    continue
+                if cand.get("url") and not cand.get("sample"):
+                    data = cand
+                    break
+                if cand.get("url") and cand.get("sample") and sample_fallback is None:
+                    sample_fallback = cand
+                elif not data:
+                    data = cand
     except Exception as e:
         print(f"[qobuz] stream API error for track={track_id}: {e}", flush=True)
         raise HTTPException(502, f"Qobuz API error: {e}")
+
+    if not data.get("url") and sample_fallback:
+        data = sample_fallback
+    if not data and last_err:
+        print(f"[qobuz] stream API error for track={track_id}: {last_err}", flush=True)
+        raise HTTPException(502, f"Qobuz API error: {last_err}")
 
     url = data.get("url")
     if not url:

@@ -32,7 +32,7 @@ CONFIG_WRITABLE_PREFIXES: tuple[str, ...] = (
     "zip-releases",         # упаковка релиза в zip (ripster/release_zip.py)
     "musixmatch-token",     # тексты Musixmatch (ripster/lyrics_musixmatch.py), секрет
     "truncate",
-    "gamdl-cookies-path", "gamdl-use-wrapper", "gamdl-wrapper-account-url", "gamdl-download-mode",
+    "gamdl-use-wrapper", "gamdl-wrapper-account-url", "gamdl-download-mode",
     "gamdl-song-codec", "gamdl-overwrite", "gamdl-save-playlist",
     "gamdl-synced-lyrics-format", "gamdl-no-synced-lyrics",
     "gamdl-lyrics-only", "gamdl-use-album-date",

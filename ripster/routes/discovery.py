@@ -498,12 +498,27 @@ async def lyrics_ladder(artist: str, track: str, album: str = "", duration: int 
         if wl and wl.get("lines"):
             def _line_txt(ln):
                 return "".join(w["w"] + (" " if w.get("sp") else "") for w in ln["words"]).strip()
-            synced = "\n".join(
-                f"[{int(l['s'] // 60000):02d}:{(l['s'] % 60000) / 1000:05.2f}]{_line_txt(l)}"
-                for l in wl["lines"]
+            plain_txt = "\n".join(_line_txt(l) for l in wl["lines"])
+            has_word_timing = any(
+                (w.get("d") or 0) > 0 or (w.get("t") or 0) > 0
+                for ln in wl["lines"] for w in (ln.get("words") or [])
             )
-            return {"synced": synced, "plain": "\n".join(_line_txt(l) for l in wl["lines"]),
-                    "words": wl["lines"], "source": "Apple (word)"}
+            has_line_timing = any((l.get("s") or 0) > 0 or (l.get("e") or 0) > 0 for l in wl["lines"])
+            if has_word_timing:
+                synced = "\n".join(
+                    f"[{int(l['s'] // 60000):02d}:{(l['s'] % 60000) / 1000:05.2f}]{_line_txt(l)}"
+                    for l in wl["lines"]
+                )
+                return {"synced": synced, "plain": plain_txt,
+                        "words": wl["lines"], "source": "Apple (word)"}
+            if has_line_timing:
+                synced = "\n".join(
+                    f"[{int(l['s'] // 60000):02d}:{(l['s'] % 60000) / 1000:05.2f}]{_line_txt(l)}"
+                    for l in wl["lines"]
+                )
+                cands_got.append({"synced": synced, "plain": plain_txt, "source": "Apple"})
+            elif plain_txt:
+                cands_got.append({"synced": "", "plain": plain_txt, "source": "Apple (plain)"})
     if apple_id:
         got = await _lyrics_from_apple(apple_id)
         if got and (got.get("synced") or got.get("plain")):

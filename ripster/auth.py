@@ -631,3 +631,15 @@ def ws_allowed(ws: WebSocket) -> bool:
         except Exception:
             pass
     return False
+
+
+def ws_origin_allowed(ws: WebSocket) -> bool:
+    """Reject browser WebSocket connections whose Origin does not match Host."""
+    origin = (ws.headers.get("origin") or "").strip()
+    if not origin:
+        return True
+    from urllib.parse import urlparse
+    o_host = (urlparse(origin).hostname or "").lower()
+    req_host = (ws.headers.get("host") or "").split(":")[0].strip("[]").lower()
+    local = {"127.0.0.1", "localhost", "::1"}
+    return bool(o_host and (o_host == req_host or (o_host in local and req_host in local)))

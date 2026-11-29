@@ -116,13 +116,67 @@ def rewrite_storefront_resolved(url: str, cc: str) -> str:
         return plain                      # видео и прочее — номер глобальный
     try:
         from ripster.engines.errors import apple_album_by_storefront
-        found = apple_album_by_storefront(url)
-        local = (found.get((cc or "").lower()) or ("", ""))[0]
+        _cc = (cc or "").strip().lower()
+        try:
+            found = apple_album_by_storefront(url, extra_storefronts=(_cc,) if _cc else ())
+        except TypeError:
+            found = apple_album_by_storefront(url)
+        local = (found.get(_cc) or ("", ""))[0]
         if local:
-            return re.sub(r"/(\d+)(\?|$)", rf"/{local}\g<2>", plain, count=1)
+            out = re.sub(r"/(\d+)(\?|$)", rf"/{local}\g<2>", plain, count=1)
+            out = _resolve_track_param(url, out, local, _cc)
+            return out
     except Exception:
         pass
     return plain
+
+
+def _resolve_track_param(orig_url: str, new_url: str, local_album_id: str, cc: str) -> str:
+    """When orig_url targets a single track (?i=<id>), resolve that track's ID
+    on local_album_id in storefront cc so --song does not miss or 404."""
+    from urllib.parse import urlparse, parse_qs
+    import json as _json
+    import urllib.request as _ur
+
+    qs = parse_qs(urlparse(orig_url).query)
+    old_tid = (qs.get("i") or [""])[0]
+    if not old_tid or not old_tid.isdigit() or not local_album_id or not cc:
+        return new_url
+    orig_sf = url_storefront(orig_url) or "us"
+    if orig_sf == cc and _apple_id(orig_url) == local_album_id:
+        return new_url
+
+    def _jget(u: str) -> dict:
+        try:
+            with _ur.urlopen(u, timeout=5.0) as r:
+                return _json.load(r) or {}
+        except Exception:
+            return {}
+
+    src = _jget(f"https://itunes.apple.com/lookup?id={old_tid}&country={orig_sf}")
+    src_trk = next((x for x in (src.get("results") or []) if str(x.get("trackId") or "") == old_tid), None)
+    if not src_trk:
+        return new_url
+    want_disc = src_trk.get("discNumber")
+    want_num = src_trk.get("trackNumber")
+    want_name = re.sub(r"[^a-z0-9]+", "", (src_trk.get("trackName") or "").lower())
+
+    dst = _jget(f"https://itunes.apple.com/lookup?id={local_album_id}&country={cc}&entity=song")
+    songs = [x for x in (dst.get("results") or []) if x.get("wrapperType") == "track" or x.get("kind") == "song"]
+    new_tid = ""
+    for x in songs:
+        if want_name and re.sub(r"[^a-z0-9]+", "", (x.get("trackName") or "").lower()) == want_name:
+            if want_disc is None or x.get("discNumber") == want_disc:
+                new_tid = str(x.get("trackId") or "")
+                break
+    if not new_tid and want_num is not None:
+        for x in songs:
+            if x.get("trackNumber") == want_num and (want_disc is None or x.get("discNumber") == want_disc):
+                new_tid = str(x.get("trackId") or "")
+                break
+    if new_tid and new_tid != old_tid:
+        return re.sub(r"([?&]i=)\d+", rf"\g<1>{new_tid}", new_url, count=1)
+    return new_url
 
 
 async def resolve_available_url(url: str, config: dict):

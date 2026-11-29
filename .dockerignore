@@ -7,7 +7,14 @@ run.bat
 *.pyc
 *.pyo
 
-# Local runtime state — never bake into the image
+# Local runtime state & secrets — never bake into the image
+config.yaml
+*.db
+*.db-*
+pairing_state.json
+guest_*.json
+cookies.txt
+*.wvd
 logs/
 downloads/
 tokens/

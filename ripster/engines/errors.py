@@ -66,12 +66,14 @@ _PATTERNS: list[tuple[str, "re.Pattern[str]", str]] = [
 # намеренно: цель — назвать человеку рабочую страну, а не составить полную
 # карту. Порядок — по вероятности для нашей музыки.
 _STOREFRONTS = ("us", "gb", "de", "fr", "nl", "ca", "au", "nz",
-                "br", "jp", "ru", "in", "se", "pl")
+                "br", "jp", "ru", "in", "se", "pl", "my")
 
 _RE_APPLE_ID = re.compile(r"/(?:album|song)/[^/]*/(\d+)")
+_RE_APPLE_SF = re.compile(r"music\.apple\.com/([a-z]{2})/", re.I)
 
 
-def apple_album_by_storefront(url_or_id: str, timeout: float = 5.0) -> dict[str, tuple[str, str]]:
+def apple_album_by_storefront(url_or_id: str, timeout: float = 5.0,
+                              extra_storefronts: tuple[str, ...] = ()) -> dict[str, tuple[str, str]]:
     """Где релиз есть и под КАКИМ там идентификатором: {страна: (id, название)}.
 
     🔴 Главное, ради чего функция переписана 08.08.2026. Сначала здесь была
@@ -116,7 +118,12 @@ def apple_album_by_storefront(url_or_id: str, timeout: float = 5.0) -> dict[str,
 
     # 1. Узнаём название и артиста — по ID в той витрине, где он вообще известен.
     name = artist = ""
-    for cc in ("us", "gb", "ru", "de", "jp"):
+    _m_sf = _RE_APPLE_SF.search(url_or_id or "")
+    _lookup_ccs = []
+    for _c in ((_m_sf.group(1).lower(),) if _m_sf else ()) + ("us", "gb", "ru", "de", "jp"):
+        if _c not in _lookup_ccs:
+            _lookup_ccs.append(_c)
+    for cc in _lookup_ccs:
         d = _get(f"https://itunes.apple.com/lookup?id={aid}&country={cc}")
         for r in d.get("results", []):
             if r.get("collectionName"):
@@ -139,10 +146,15 @@ def apple_album_by_storefront(url_or_id: str, timeout: float = 5.0) -> dict[str,
                 return cc, (str(r.get("collectionId") or ""), r.get("collectionName") or "")
         return None
 
+    sfs = list(_STOREFRONTS)
+    for _ec in (extra_storefronts or ()):
+        _ec = (_ec or "").strip().lower()
+        if _ec and _ec not in sfs:
+            sfs.append(_ec)
     out: dict[str, tuple[str, str]] = {}
     try:
         with ThreadPoolExecutor(max_workers=8) as ex:
-            for got in ex.map(_find, _STOREFRONTS):
+            for got in ex.map(_find, sfs):
                 if got:
                     out[got[0]] = got[1]
     except Exception:

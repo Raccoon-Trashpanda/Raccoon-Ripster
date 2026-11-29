@@ -3610,18 +3610,36 @@ function fpSyncMeta(item) {
 let _fpAmbKey = '';
 function _fpAmbient(cover) {
   const fp = document.getElementById('fullscreen-player');
-  if (!fp || cover === _fpAmbKey) return;
+  const root = document.documentElement;
+  if (cover === _fpAmbKey) return;
   _fpAmbKey = cover;
-  if (!cover || typeof coverTintRaw !== 'function') { fp.classList.remove('fp-has-amb'); return; }
+  if (!cover || typeof coverTintRaw !== 'function') {
+    fp?.classList.remove('fp-has-amb');
+    root.classList.remove('app-has-amb');
+    return;
+  }
   coverTintRaw(cover).then(tn => {
     if (_fpAmbKey !== cover) return;
-    if (!tn || tn.h == null) { fp.classList.remove('fp-has-amb'); if (_FP.open) _fpEdgeApply(true); return; }
+    if (!tn || tn.h == null) {
+      fp?.classList.remove('fp-has-amb');
+      root.classList.remove('app-has-amb');
+      if (_FP.open) _fpEdgeApply(true);
+      return;
+    }
     const h = Math.round(tn.h), sat = Math.round(Math.min(0.75, Math.max(0.28, tn.s || 0)) * 100);
-    fp.style.setProperty('--fp-amb-h', h);
-    fp.style.setProperty('--fp-amb-s', sat + '%');
-    fp.classList.add('fp-has-amb');
+    if (fp) {
+      fp.style.setProperty('--fp-amb-h', h);
+      fp.style.setProperty('--fp-amb-s', sat + '%');
+      fp.classList.add('fp-has-amb');
+    }
+    root.style.setProperty('--app-amb-h', h);
+    root.style.setProperty('--app-amb-s', sat + '%');
+    root.classList.add('app-has-amb');
     if (_FP.open) _fpEdgeApply(true);
-  }).catch(() => fp.classList.remove('fp-has-amb'));
+  }).catch(() => {
+    fp?.classList.remove('fp-has-amb');
+    root.classList.remove('app-has-amb');
+  });
 }
 
 // Глиф ▶/⏸ рисует CSS. Состояние по-прежнему пишется в textContent #fp-play
@@ -4188,6 +4206,13 @@ async function fpFetchLyrics() {
     } catch (e) {}
     const aid = item.appleId || (item.service === 'apple' ? item.id : '');
     if (aid) params.set('apple_id', String(aid));
+    if (item.isrc) params.set('isrc', String(item.isrc));
+    const sid = item.spotifyId || (item.service === 'spotify' ? item.id : '');
+    if (sid) params.set('spotify_id', String(sid));
+    const tid = item.tidalId || (item.service === 'tidal' ? item.id : '');
+    if (tid) params.set('tidal_id', String(tid));
+    const did = item.deezerId || (item.service === 'deezer' ? item.id : '');
+    if (did) params.set('deezer_id', String(did));
     const r = await fetch('/api/lyrics?' + params.toString());
     const d = await r.json();
     if (_LRC.fetchKey !== key) return;            // пока ждали — сменился трек

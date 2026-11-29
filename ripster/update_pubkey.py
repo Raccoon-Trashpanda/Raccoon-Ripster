@@ -12,4 +12,4 @@ from __future__ import annotations
 # Ed25519 public key, raw 32 bytes as hex.
 # Empty string = no key configured yet — signature verification is skipped
 # (the transitional-mode warning in updater.py fires instead).
-PUBLIC_KEY_HEX: str = ""
+PUBLIC_KEY_HEX: str = "58938d14ac04e5e915bceb85f039f2530933e4ffeb9e839066a5d29dabfe57c8"

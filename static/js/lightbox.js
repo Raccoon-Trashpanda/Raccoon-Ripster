@@ -197,7 +197,7 @@ function _histRender() {
           ${statusIcon(h.status || 'done')} <span style="overflow:hidden;text-overflow:ellipsis">${title}</span>
         </div>
         <div style="font-size:11px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
-          ${artist ? artist + ' · ' : ''}${ts} · ${(h.quality||'?').toUpperCase()}${tracksInfo}${fbLine}
+          ${artist ? artist + ' · ' : ''}${ts} · ${esc((h.quality||'?').toUpperCase())}${tracksInfo}${fbLine}
         </div>
       </div>
       <button onclick="redownload(${esc(JSON.stringify(h.url))}, ${esc(JSON.stringify(h.quality||''))})"

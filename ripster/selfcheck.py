@@ -86,7 +86,9 @@ def _check_settings_keys() -> tuple[bool, str]:
     for name in ("settings.html",):
         txt += _read(_BASE / "static" / "views" / name)
     keys = set(re.findall(r"saveSetting\('([a-z0-9\-]+)'", txt))
-    bad = sorted(k for k in keys if not config_key_allowed(k))
+    # Keys intentionally excluded from CONFIG_WRITABLE_PREFIXES for security (P1-1).
+    locked = {"gamdl-cookies-path"}
+    bad = sorted(k for k in keys if k not in locked and not config_key_allowed(k))
     if bad:
         return False, "не сохранятся: " + ", ".join(bad[:6])
     return True, f"{len(keys)} ключей записываемы"

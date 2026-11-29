@@ -48,7 +48,7 @@ for _s in (sys.stdout, sys.stderr):
 
 # The script's own folder (ripster/engines) lands in sys.path[0] and holds
 # files like base.py/errors.py. Drop it so a stdlib or third-party name is
-# never shadowed by an engine module (same guard as deemix_hires_run.py).
+# never shadowed by an engine module.
 import os
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != _HERE]

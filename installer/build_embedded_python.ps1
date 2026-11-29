@@ -55,6 +55,8 @@ $py = Join-Path $dest "python.exe"
 # Native commands below: stderr lines (pip notices) must NOT abort the script.
 $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
 & $py $getpip --no-warn-script-location 2>&1 | ForEach-Object { Write-Host $_ }
+Write-Host "[build] installing setuptools/wheel for sdist builds"
+& $py -m pip install --no-input --disable-pip-version-check setuptools wheel 2>&1 | ForEach-Object { Write-Host $_ }
 Write-Host "[build] installing requirements into the embedded interpreter"
 & $py -m pip install --no-input --disable-pip-version-check `
     -r (Join-Path $Root "requirements.txt") 2>&1 | ForEach-Object { Write-Host $_ }

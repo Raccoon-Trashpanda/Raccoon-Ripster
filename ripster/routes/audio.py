@@ -13,6 +13,11 @@ from fastapi import APIRouter, HTTPException
 from ripster import audio_engine as _ae
 from ripster.i18n_msg import imsg
 
+_AUDIO_EXTS = {
+    ".flac", ".m4a", ".alac", ".wav", ".wv", ".mp3",
+    ".ogg", ".opus", ".aac", ".dsf", ".dff", ".aiff", ".aif",
+}
+
 router = APIRouter()
 
 _s: dict = {}
@@ -72,8 +77,11 @@ async def audio_play(body: dict):
     path = (body.get("path") or "").strip()
     if not path:
         raise HTTPException(400, imsg("err.path_required", "нужен путь к файлу"))
+    p = Path(path)
+    if ".." in p.parts or p.suffix.lower() not in _AUDIO_EXTS or not p.is_file():
+        raise HTTPException(400, imsg("err.invalid_path", "недопустимый путь к аудиофайлу"))
     st = _ae.ENGINE.play(
-        path,
+        str(p.resolve()),
         device=body.get("device"),
         exclusive=bool(body.get("exclusive", True)),
     )

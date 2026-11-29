@@ -4183,3 +4183,178 @@ html[data-skin="neon"] .block:hover{box-shadow:var(--k-glow)}
   .main[data-preview-open="1"] .view-body,
   .main[data-preview-expanded="1"] .view-body{ padding-bottom: 16px !important }
 }
+
+/* ══ Classic (Primary) Glass Render + Full-Screen Cover Geyser + Square Player Buttons ══ */
+#app-geyser{
+  position:fixed; inset:-12%; z-index:0; pointer-events:none;
+  background:
+    radial-gradient(62% 54% at 18% 14%, hsla(var(--app-amb-h,330), var(--app-amb-s,46%), 44%, .48), transparent 64%),
+    radial-gradient(58% 52% at 84% 82%, hsla(calc(var(--app-amb-h,330) + 32), var(--app-amb-s,44%), 36%, .52), transparent 66%),
+    radial-gradient(48% 46% at 76% 18%, hsla(calc(var(--app-amb-h,330) - 28), var(--app-amb-s,44%), 38%, .34), transparent 68%),
+    radial-gradient(55% 50% at 24% 88%, hsla(168, 46%, 30%, .26), transparent 65%);
+  filter:blur(42px) saturate(1.3);
+  opacity:.9;
+  transition:opacity .7s ease, background .9s ease;
+}
+html.app-has-amb #app-geyser{
+  background:
+    radial-gradient(64% 56% at 16% 12%, hsla(var(--app-amb-h,330), var(--app-amb-s,48%), 48%, .54), transparent 62%),
+    radial-gradient(60% 56% at 86% 84%, hsla(calc(var(--app-amb-h,330) + 28), var(--app-amb-s,48%), 34%, .58), transparent 64%),
+    radial-gradient(50% 48% at 78% 20%, hsla(calc(var(--app-amb-h,330) - 24), var(--app-amb-s,46%), 40%, .36), transparent 68%),
+    radial-gradient(52% 48% at 22% 86%, hsla(calc(var(--app-amb-h,330) + 60), var(--app-amb-s,40%), 30%, .28), transparent 66%);
+  opacity:.95;
+}
+@media (prefers-reduced-motion:no-preference){
+  @keyframes geyserDrift{
+    0%,100%{ transform:translate3d(0,0,0) scale(1) }
+    50%{ transform:translate3d(-1.5%,1.2%,0) scale(1.04) }
+  }
+  #app-geyser{ animation:geyserDrift 22s ease-in-out infinite }
+}
+html[data-theme="light"] #app-geyser{ opacity:.38; filter:blur(52px) saturate(1.1) }
+
+html[data-design="classic"] .app,
+html:not([data-design]) .app{ background:transparent }
+html[data-design="classic"] .main,
+html:not([data-design]) .main,
+html[data-design="classic"] .view,
+html:not([data-design]) .view{ background:transparent!important }
+.topbar, .sidebar, .mobile-tabbar{ position:relative }
+
+html[data-design="classic"] .topbar,
+html[data-design="classic"] .sidebar,
+html[data-design="classic"] .mobile-tabbar,
+html:not([data-design]) .topbar,
+html:not([data-design]) .sidebar,
+html:not([data-design]) .mobile-tabbar{
+  background:rgba(13,15,22,.62)!important;
+  -webkit-backdrop-filter:blur(24px) saturate(1.35);
+  backdrop-filter:blur(24px) saturate(1.35);
+  border-color:rgba(255,255,255,.085)!important;
+}
+html[data-design="classic"] .queue-input-area,
+html[data-design="classic"] .qi,
+html[data-design="classic"] .transport,
+html[data-design="classic"] .rel-card,
+html[data-design="classic"] .card,
+html[data-design="classic"] .settings-card,
+html[data-design="classic"] .st-card,
+html:not([data-design]) .queue-input-area,
+html:not([data-design]) .qi,
+html:not([data-design]) .transport,
+html:not([data-design]) .rel-card,
+html:not([data-design]) .card,
+html:not([data-design]) .settings-card,
+html:not([data-design]) .st-card{
+  background:rgba(20,23,33,.54)!important;
+  -webkit-backdrop-filter:blur(18px) saturate(1.25);
+  backdrop-filter:blur(18px) saturate(1.25);
+  border-color:rgba(255,255,255,.09)!important;
+  box-shadow:0 4px 20px rgba(0,0,0,.24), inset 0 1px 0 rgba(255,255,255,.06);
+}
+html[data-theme="light"][data-design="classic"] .topbar,
+html[data-theme="light"][data-design="classic"] .sidebar,
+html[data-theme="light"][data-design="classic"] .mobile-tabbar{
+  background:rgba(248,248,252,.72)!important;
+  border-color:rgba(0,0,0,.08)!important;
+}
+html[data-theme="light"][data-design="classic"] .queue-input-area,
+html[data-theme="light"][data-design="classic"] .qi,
+html[data-theme="light"][data-design="classic"] .transport,
+html[data-theme="light"][data-design="classic"] .rel-card,
+html[data-theme="light"][data-design="classic"] .card,
+html[data-theme="light"][data-design="classic"] .settings-card,
+html[data-theme="light"][data-design="classic"] .st-card{
+  background:rgba(255,255,255,.68)!important;
+  border-color:rgba(0,0,0,.08)!important;
+}
+
+/* Square rounded player buttons (never circular) */
+#pp-play{ border-radius:11px!important }
+#pp-prev, #pp-next, #pp-mute, #pp-expand-btn, #pp-ext-btn, .pp-transport{ border-radius:10px!important }
+#preview-player button:focus-visible, #preview-player input:focus-visible{ border-radius:10px!important }
+#fullscreen-player .fp-ctrl{ border-radius:18px!important }
+#fullscreen-player .fp-ctrl.fp-play{ border-radius:22px!important }
+
+/* Keep full-height progress + cache bar behind controls so text/buttons never clip */
+#preview-player{ overflow:hidden }
+#preview-player > #pp-progress{ z-index:0!important }
+#preview-player > #pp-bar{ position:relative; z-index:2 }
+#pp-title, #pp-artist{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+
+/* Mobile queue density & tab spacing fixes (concept layout) */
+@media (max-width:699px){
+  .queue-input-area{ order:1; padding:8px 10px 6px!important; margin:6px 10px 4px; border-radius:14px; border:1px solid rgba(255,255,255,.09) }
+  .queue-input-area .input-row{ flex-wrap:nowrap!important; gap:6px!important; align-items:center }
+  .queue-input-area #url-input{ flex:1 1 auto!important; min-width:0!important; padding:7px 9px!important; font-size:14px!important }
+  .queue-input-area #url-quality{ flex:0 0 auto!important; width:88px!important; padding:6px 6px!important; font-size:11px!important }
+  .queue-input-area .input-row > .btn-red{ flex:0 0 auto!important; padding:7px 10px!important; font-size:12px!important; border-radius:10px!important; white-space:nowrap }
+  #url-svc-label:empty{ display:none!important }
+  #view-queue > .queue-tabs{
+    order:2; padding:3px!important; margin:4px 10px 4px!important; gap:2px!important;
+    width:fit-content; border-radius:12px; background:rgba(255,255,255,.06);
+    border:1px solid rgba(255,255,255,.08); position:relative; z-index:2
+  }
+  .queue-tab{ border-radius:9px!important; padding:5px 12px!important; font-size:12px!important }
+  .transport{ order:3; flex-wrap:nowrap!important; overflow-x:auto; padding:5px 8px!important; gap:5px!important; margin:0 10px 6px; border-radius:12px; border:1px solid rgba(255,255,255,.08) }
+  .transport > button{ padding:5px 9px!important; font-size:11.5px!important; white-space:nowrap; flex-shrink:0; border-radius:9px!important }
+  .transport-prog{ display:none!important }
+  #queue-list, #queue-guest-list{ order:4; padding:2px 10px 12px!important; gap:5px!important }
+  .qi{ padding:6px 9px 8px!important; gap:8px!important; border-radius:11px!important; min-height:48px }
+  .qi-art, .qi-cover{ width:38px!important; height:38px!important; border-radius:8px!important }
+  .qi-l2 .qi-badge{ min-width:auto!important; padding:1px 6px!important }
+  .qi-prog-wrap{ position:absolute!important; left:0; right:0; bottom:0; height:2.5px!important; max-width:none!important; min-width:0!important; border-radius:0!important; background:rgba(255,255,255,.05)!important }
+  .qi-prog-bar{ border-radius:0!important; box-shadow:0 0 8px currentColor }
+  #pp-bar{ gap:8px!important; padding:0 10px!important }
+  .mobile-tab .mt-icon{ display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px }
+  .mobile-tab .mt-icon svg{ width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+}
+
+/* ══ Ubisoft-style Raccoon Launch Splash (#rp-splash) ══ */
+#rp-splash{
+  position:fixed; inset:0; z-index:99999; background:#030406;
+  display:flex; align-items:center; justify-content:center;
+  overflow:hidden; cursor:pointer;
+  animation:rpSplashFade 2.1s cubic-bezier(.22,1,.36,1) forwards;
+}
+#rp-splash .rp-sp-glow{
+  position:absolute; width:420px; height:420px; border-radius:50%;
+  background:radial-gradient(circle, rgba(192,132,160,.28) 0%, rgba(108,92,231,.12) 45%, transparent 72%);
+  filter:blur(28px);
+  animation:rpSplashGlow 2.1s cubic-bezier(.22,1,.36,1) forwards;
+}
+#rp-splash .rp-sp-core{
+  position:relative; display:flex; flex-direction:column; align-items:center; gap:16px;
+  will-change:transform, opacity;
+  animation:rpSplashZoom 2.1s cubic-bezier(.22,1,.36,1) forwards;
+}
+#rp-splash .rp-sp-logo{
+  width:132px; height:132px;
+  filter:drop-shadow(0 0 28px rgba(192,132,160,.45));
+}
+#rp-splash .rp-sp-title{
+  font-family:var(--display, 'Syne', sans-serif);
+  font-size:18px; letter-spacing:.28em; font-weight:700; color:#f0eef5;
+  text-transform:uppercase;
+}
+#rp-splash .rp-sp-title b{ color:#c084a0; font-weight:800 }
+@keyframes rpSplashZoom{
+  0%   { opacity:0; transform:scale(.52) }
+  22%  { opacity:1; transform:scale(.92) }
+  70%  { opacity:1; transform:scale(1.16) }
+  100% { opacity:0; transform:scale(2.75) }
+}
+@keyframes rpSplashGlow{
+  0%   { opacity:0; transform:scale(.5) }
+  35%  { opacity:1; transform:scale(1) }
+  72%  { opacity:.9; transform:scale(1.35) }
+  100% { opacity:0; transform:scale(2.4) }
+}
+@keyframes rpSplashFade{
+  0%, 72% { opacity:1; pointer-events:auto }
+  100%    { opacity:0; pointer-events:none; visibility:hidden }
+}
+@media (prefers-reduced-motion:reduce){
+  #rp-splash{ animation-duration:.35s }
+  #rp-splash .rp-sp-core, #rp-splash .rp-sp-glow{ animation:none }
+}

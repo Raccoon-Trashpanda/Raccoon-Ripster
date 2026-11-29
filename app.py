@@ -287,7 +287,7 @@ APP_VERSION = "3.0.0"
 # tags (e.g. "1.0.6"). Kept separate from the internal APP_VERSION (3.x) so the two
 # version lines don't collide. MUST be bumped together with
 # github_setup/installer/ripster.iss AppVersion on every packaged build.
-RELEASE_VERSION = "3.9.8"
+RELEASE_VERSION = "3.9.9a"
 try:
     import hashlib as _hlib
     APP_BUILD = _hlib.sha256(open(__file__, "rb").read()).hexdigest()[:8]
@@ -1695,6 +1695,10 @@ async def _watchlist_loop():
 # ── WebSocket ──────────────────────────────────────────────────────────────────
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
+    if not _app_auth.ws_origin_allowed(ws):
+        await ws.close(code=1008)
+        return
+
     # Paired phone: authenticates with its device token (?pair=<token>), not the
     # owner cookie — so /ws works from the phone even when a password is set.
     _pair_tok = ws.query_params.get("pair", "")

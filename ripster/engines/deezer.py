@@ -20,15 +20,13 @@ from ripster import http_client as _HTTP
 from ripster.py_runtime import app_python
 
 _QUALITIES = [
-    {"id": "flac24",  "label": "FLAC Hi-Res", "sub": "24-bit, до 192 кГц (где есть у трека)", "badge": "HI-RES", "color": "#d4a017", "bitrate": "24-bit", "ext": "flac", "req": "premium"},
     {"id": "flac",    "label": "FLAC",    "sub": "Lossless CD quality", "badge": "LOSSLESS", "color": "#3ecfaa", "bitrate": "1411 kbps", "ext": "flac", "req": "premium"},
     {"id": "mp3_320", "label": "MP3 320", "sub": "High quality lossy",  "badge": "LOSSY",    "color": "#EF9F27", "bitrate": "320 kbps",  "ext": "mp3",  "req": "premium"},
     {"id": "mp3_128", "label": "MP3 128", "sub": "Standard quality",    "badge": "LOSSY",    "color": "#EF9F27", "bitrate": "128 kbps",  "ext": "mp3",  "req": "free"},
 ]
 
-# deemix --bitrate integers: 1=128 kbps, 3=320 kbps, 9=FLAC; "flac24" via deemix_hires_run.py
-_BITRATE = {"flac24": "flac24", "flac": "9", "mp3_320": "3", "mp3_128": "1"}
-_HIRES_RUNNER = Path(__file__).with_name("deemix_hires_run.py")
+# deemix --bitrate integers: 1=128 kbps, 3=320 kbps, 9=FLAC
+_BITRATE = {"flac": "9", "mp3_320": "3", "mp3_128": "1"}
 
 _RE_DONE       = re.compile(r"\bDone\b|\bFinished\b|\bsaved\b|\bCompleted\b", re.I)
 _RE_ERR        = re.compile(r"\berror\b|\bfailed\b|cannot|invalid", re.I)
@@ -406,8 +404,6 @@ class DeezerEngine(EngineBase):
         # returns that broken shim — it's None only in a bare shell, which is why
         # standalone tests passed. deemix ships __main__, so `-m deemix` is correct.
         deemix_cmd = [app_python(), "-m", "deemix"]
-        if quality == "flac24":
-            deemix_cmd = [app_python(), str(_HIRES_RUNNER)]
 
         # Ensure output folder exists so deemix doesn't bail on a missing path
         try:

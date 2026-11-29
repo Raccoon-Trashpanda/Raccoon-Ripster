@@ -1,4 +1,4 @@
-fastapi>=0.110.0
+fastapi>=0.110.0,<0.137
 uvicorn[standard]>=0.29.0
 websockets>=12.0
 pyyaml>=6.0.1
@@ -64,3 +64,4 @@ yt-dlp>=2026.8.19
 # Регулятор нагрузки (ripster/governor.py): без psutil поток замеров падает,
 # и очередь не знает о перегрузке (тихие часы/ночной throttle не работают).
 psutil>=5.9
+cryptography==50.0.2

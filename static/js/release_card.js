@@ -87,9 +87,32 @@
   _actions['toggle-fav'] = function (el) {
     if (typeof toggleRelFav === 'function') toggleRelFav(el.dataset.uid);
   };
+  function _copyText(txt) {
+    if (!txt) return;
+    var ok = function () { if (typeof toast === 'function') toast(t('toast.link_copied')); };
+    var fb = function () {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = txt;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        try { ta.setSelectionRange(0, txt.length); } catch (e) {}
+        var copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (copied) ok();
+      } catch (e) {}
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(ok).catch(fb);
+    } else {
+      fb();
+    }
+  }
   _actions['copy-link'] = function (el) {
-    navigator.clipboard.writeText(el.dataset.url);
-    if (typeof toast === 'function') toast(t('toast.link_copied'));
+    _copyText(el.dataset.url || '');
   };
   _actions['open-external'] = function (el) {
     if (typeof openExternal === 'function') openExternal(el.dataset.url);

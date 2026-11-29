@@ -291,11 +291,20 @@ def browser_family_report() -> Tuple[int, int]:
 # ───────────────────────────────── kill ──────────────────────────────────────
 
 def kill_tree(pid: int) -> None:
-    """Kill pid AND all its descendants (the /T flag is mandatory: killing only
-    the launcher is exactly what leaked renderers)."""
+    """Kill pid AND all its descendants (the /T flag is mandatory on Windows;
+    on POSIX kill descendants via pkill -P + SIGKILL/SIGTERM)."""
     try:
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
-                       capture_output=True, text=True, timeout=30)
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                           capture_output=True, text=True, timeout=30)
+        else:
+            import signal
+            subprocess.run(["pkill", "-KILL", "-P", str(pid)],
+                           capture_output=True, text=True, timeout=10)
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
     except Exception:
         pass
 

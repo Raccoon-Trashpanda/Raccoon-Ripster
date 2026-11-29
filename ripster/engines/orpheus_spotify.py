@@ -333,10 +333,12 @@ def _update_orpheus_settings(quality: str, save_path: str, config: dict,
             advanced.setdefault("conversion_flags", {})["mp3"] = {"b:a": "320k"}
             advanced["conversion_keep_original"]    = False
         else:
-            conv = advanced.get("codec_conversions", {})
-            conv.pop("vorbis", None)
-            if not conv:
-                advanced.pop("codec_conversions", None)
+            conv = advanced.get("codec_conversions")
+            if isinstance(conv, dict):
+                conv.pop("vorbis", None)
+            else:
+                conv = {}
+            advanced["codec_conversions"] = conv
             advanced["enable_undesirable_conversions"] = False
 
         sp_mod = cfg.setdefault("modules", {}).setdefault("spotify", {})

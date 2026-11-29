@@ -34,7 +34,6 @@ _QUALITY_FOLDER: dict[str, str] = {
     "aac-lc":       "AAC 256",
     # Deezer
     "flac":         "FLAC",
-    "flac24":       "FLAC HiRes 24",
     "mp3_320":      "MP3 320",
     "mp3_128":      "MP3 128",
     # Qobuz (numeric IDs)

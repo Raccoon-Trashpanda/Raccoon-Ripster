@@ -51,15 +51,22 @@ from pathlib import Path
 
 import httpx
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ripster.i18n_msg import imsg   # новые ручки отдают ключ+параметры,
                                     # а не готовую русскую строку
+from ripster import auth as _auth
 from ripster import setup as _setup
 from ripster import amd as _amd
 from ripster import apple_router as _router
 
-router = APIRouter()
+
+def _require_owner(request: Request) -> None:
+    if not _auth.is_owner_request(request):
+        raise HTTPException(403, "Owner access required")
+
+
+router = APIRouter(dependencies=[Depends(_require_owner)])
 
 _cfg:        dict = {}
 _broadcast         = None
@@ -3001,8 +3008,14 @@ async def accounts_overview():
         # Прячем как «истёкший» только при ЖИВОМ отказе (sub_active=False) или
         # когда дата прошла И качать нечем (eligible/lossless/hires пусты). Живой
         # сигнал сильнее арифметики по дате (владелец 23.10.2026).
-        _eligible = bool(row.get("eligible") or row.get("lossless") or row.get("hires"))
-        if row.get("sub_active") is False or (isinstance(dl, int) and dl < 0 and not _eligible):
+        _any_live_slot = any(
+            s.get("alive") is not False
+            and (s.get("eligible") or s.get("lossless") or s.get("hires"))
+            and not s.get("expired")
+            for s in (slots or [])
+        )
+        _eligible = bool(row.get("eligible") or row.get("lossless") or row.get("hires") or _any_live_slot)
+        if not _any_live_slot and (row.get("sub_active") is False or (isinstance(dl, int) and dl < 0 and not _eligible)):
             return {"tier": "", "ceiling": None, "tier_hidden": "expired"}
         alive = [s.get("alive") for s in slots if s.get("alive") is not None]
         if alive and all(a is False for a in alive):
@@ -3072,6 +3085,21 @@ async def accounts_overview():
             ends = sorted(s["sub_end"] for s in slots if s.get("sub_end"))
             if ends and not row.get("sub_end"):
                 row.update(_sub_from_date(ends[0]))
+            _dl0 = row.get("sub_days_left")
+            if row.get("sub_active") is False or (isinstance(_dl0, int) and _dl0 < 0):
+                _live_ends = sorted(
+                    s["sub_end"] for s in slots
+                    if s.get("sub_end") and s.get("alive") is not False
+                    and (s.get("eligible") or s.get("lossless") or s.get("hires"))
+                    and not s.get("expired")
+                )
+                if _live_ends:
+                    from datetime import date as _dt_date
+                    _today = _dt_date.today().isoformat()
+                    _future = [d for d in _live_ends if d >= _today]
+                    _pick = _future[0] if _future else _live_ends[-1]
+                    row.update(_sub_from_date(_pick))
+                    row["sub_active"] = True
         # Тариф и потолок — после всего, что влияет на срок подписки:
         # истёкшая должна погасить тариф, а не показывать его по инерции.
         row.update(_tier_info(svc, slots, row))

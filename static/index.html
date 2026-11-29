@@ -49,13 +49,34 @@
 <script src="/static/vendor/hls.min.js?v=1520"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@400;500&family=DM+Sans:wght@300;400;500;600&family=Inter:wght@300;400;500;600;700&family=Geist:wght@300;400;500;600;700&family=Nunito:wght@300;400;500;600;700&family=Roboto:wght@300;400;500;700&family=Manrope:wght@300;400;500;600;700&family=Atkinson+Hyperlegible:wght@400;700&family=Source+Sans+3:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
-<link rel="stylesheet" href="/static/css/main.css?v=183"/>
+<link rel="stylesheet" href="/static/css/main.css?v=189"/>
 <link rel="stylesheet" href="/static/css/release_card.css?v=2"/>
 <link rel="stylesheet" href="/static/css/token_lock.css?v=1"/>
 <link rel="stylesheet" href="/static/css/player_dnd.css?v=1"/>
 <link rel="stylesheet" href="/static/panel/host.css?v=2"/>
 </head>
 <body>
+<div id="rp-splash" aria-hidden="true" onclick="this.remove()">
+  <div class="rp-sp-glow"></div>
+  <div class="rp-sp-core">
+    <svg class="rp-sp-logo" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="32" cy="36" rx="18" ry="17" fill="#7a7a8a"/>
+      <ellipse cx="16" cy="19" rx="7" ry="8" fill="#7a7a8a"/><ellipse cx="48" cy="19" rx="7" ry="8" fill="#7a7a8a"/>
+      <ellipse cx="16" cy="20" rx="4" ry="5" fill="#c084a0"/><ellipse cx="48" cy="20" rx="4" ry="5" fill="#c084a0"/>
+      <ellipse cx="24" cy="33" rx="9" ry="7" fill="#2a2a38"/><ellipse cx="40" cy="33" rx="9" ry="7" fill="#2a2a38"/>
+      <rect x="29" y="28" width="6" height="7" fill="#2a2a38"/>
+      <ellipse cx="24" cy="32" rx="6" ry="5" fill="#e8e8f0"/><ellipse cx="40" cy="32" rx="6" ry="5" fill="#e8e8f0"/>
+      <ellipse cx="24" cy="32" rx="4" ry="4" fill="#111318"/><ellipse cx="40" cy="32" rx="4" ry="4" fill="#111318"/>
+      <ellipse cx="26" cy="30" rx="1.5" ry="1.5" fill="white"/><ellipse cx="42" cy="30" rx="1.5" ry="1.5" fill="white"/>
+      <ellipse cx="32" cy="39" rx="4" ry="3" fill="#2a2a38"/>
+      <ellipse cx="32" cy="44" rx="8" ry="6" fill="#c8c8d8"/>
+      <path d="M26 46 Q32 50 38 46" fill="none" stroke="#9a9aaa" stroke-width="1" stroke-linecap="round"/>
+    </svg>
+    <div class="rp-sp-title"><span>RACCOON</span> <b>RIPSTER</b></div>
+  </div>
+</div>
+<script>(function(){var s=document.getElementById('rp-splash');if(s)setTimeout(function(){if(s.parentNode)s.remove();},2200);})();</script>
+<div id="app-geyser" aria-hidden="true"></div>
 <div id="net-progress"></div>
 <div id="guest-banner">
   <span data-i18n="g.banner">🔗 Гостевой доступ</span>
@@ -344,7 +365,7 @@
           <span id="pp-cur" class="pp-time-cur">0:00.000</span><span class="pp-time-sep">/</span><span id="pp-dur" class="pp-time-dur">0:00</span>
         </span>
         <button id="pp-prev" onclick="previewPrev()" data-i18n-title="pp.prev_hint" title="Предыдущий (или перемотать в начало)" class="pp-transport"><svg class="pp-tr" viewBox="0 0 32 32" aria-hidden="true"><rect x="3.5" y="8" width="3.4" height="16" rx="1.7"/><path d="M28 9.2v13.6L18.6 16zM18 9.2v13.6L8.6 16z"/></svg></button>
-        <button id="pp-play" onclick="previewToggle()" data-i18n-title="pp.play_pause" title="Воспроизведение / Пауза" style="width:42px;height:42px;border-radius:50%;background:var(--red);color:#fff;border:none;cursor:pointer;font-size:17px;flex-shrink:0;padding:0">▶</button>
+        <button id="pp-play" onclick="previewToggle()" data-i18n-title="pp.play_pause" title="Воспроизведение / Пауза" style="width:42px;height:42px;border-radius:11px;background:var(--red);color:#fff;border:none;cursor:pointer;font-size:17px;flex-shrink:0;padding:0">▶</button>
         <button id="pp-next" onclick="previewNext()" data-i18n-title="pp.next_track" title="Следующий трек" class="pp-transport"><svg class="pp-tr" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 9.2v13.6L13.4 16zM14 9.2v13.6L23.4 16z"/><rect x="25.1" y="8" width="3.4" height="16" rx="1.7"/></svg></button>
         <button id="pp-queue-btn" data-pp-prio="60" onclick="event.stopPropagation();togglePlayerQueue()" data-i18n-title="pq.title" title="Трек-лист" class="pp-transport">☰</button>
         <button id="pp-fav-btn" data-pp-prio="70" onclick="event.stopPropagation();ppFollowCurrent()" data-i18n-title="af.follow" title="В любимые артисты" class="pp-transport">♡</button>
@@ -366,7 +387,7 @@
         </div>
         <!-- Volume: mute icon + inline horizontal slider (flat, centred, consistent with the rest of the bar) -->
         <div id="pp-vol-wrap" data-pp-prio="30" style="display:flex;align-items:center;gap:7px;flex-shrink:0">
-          <button id="pp-mute" onclick="previewMute()" data-i18n-title="pp.mute" title="Без звука" style="width:28px;height:28px;border-radius:50%;background:transparent;color:var(--text);border:none;cursor:pointer;font-size:14px;padding:0">🔊</button>
+          <button id="pp-mute" onclick="previewMute()" data-i18n-title="pp.mute" title="Без звука" style="width:28px;height:28px;border-radius:9px;background:transparent;color:var(--text);border:none;cursor:pointer;font-size:14px;padding:0">🔊</button>
           <input id="pp-vol" type="range" min="0" max="1" step="0.05" value="1" oninput="previewVolume(this.value)" data-i18n-title="pp.volume" title="Громкость" data-i18n-aria="pp.volume" aria-label="Громкость"/>
         </div>
         <!-- extras — tight Win10-tile cluster. Одна кнопка «Плеер-окно» вместо
@@ -504,7 +525,7 @@
   <button type="button" onclick="closeLightbox()" style="position:absolute;top:16px;right:16px;width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.1);color:#fff;border:none;cursor:pointer;font-size:16px;backdrop-filter:blur(4px)">✕</button>
 </div>
 
-<script src="/static/js/i18n.js?v=10270"></script>
+<script src="/static/js/i18n.js?v=10271"></script>
 <script src="/static/js/boot_splash.js?v=2"></script>
 <script src="/static/js/views.js?v=10125"></script>
 <script src="/static/js/source_mode_ui.js?v=1"></script>
@@ -538,11 +559,11 @@
 <script src="/static/js/orpheus_ui.js?v=10"></script>
 <script src="/static/js/service_login.js?v=6"></script>
 <script src="/static/js/sc_tab.js?v=63"></script>
-<script src="/static/js/release_card.js?v=1"></script>
+<script src="/static/js/release_card.js?v=2"></script>
 <script src="/static/js/namesake_feedback.js?v=2"></script>
 <script src="/static/js/stations.js?v=12"></script>
 <script src="/static/js/cookies_ui.js?v=34"></script>
-<script src="/static/js/lightbox.js?v=30"></script>
+<script src="/static/js/lightbox.js?v=37"></script>
 <script src="/static/js/urlbar_detect.js?v=30"></script>
 <script src="/static/js/qr_min.js?v=1"></script>
 <script src="/static/js/auth_ui.js?v=46"></script>
@@ -555,7 +576,7 @@
 <script src="/static/js/tokens_ui.js?v=2"></script>
 <script src="/static/js/config_yaml_ui.js?v=2"></script>
 <script src="/static/js/player_wave.js?v=1"></script>
-<script src="/static/js/player.js?v=10086"></script>
+<script src="/static/js/player.js?v=10088"></script>
 <script src="/static/js/digs_radio.js?v=4"></script>
 <script src="/static/js/digs_tour.js?v=4"></script>
 <script src="/static/js/player_queue.js?v=21"></script>
@@ -576,18 +597,18 @@
 <nav class="mobile-tabbar" id="mobile-tabbar" role="navigation" aria-label="Навигация" data-i18n-aria="nav.aria_main">
   <button class="mobile-tab active" id="mt-queue"
     onclick="showView('queue',document.querySelector('[data-view=queue]'));setMobileTab(this)">
-    <span class="mt-icon">⬇</span><span data-i18n="nav.queue">Очередь</span>
+    <span class="mt-icon"><svg viewBox="0 0 24 24"><path d="M4 6h13M4 12h13M4 18h9"/><path d="M19 14v6m-2.5-2.5L19 20l2.5-2.5"/></svg></span><span data-i18n="nav.queue">Очередь</span>
   </button>
   <button class="mobile-tab" id="mt-search"
     onclick="showView('search',document.querySelector('[data-view=search]'));setMobileTab(this)">
-    <span class="mt-icon">🔍</span><span data-i18n="nav.search">Поиск</span>
+    <span class="mt-icon"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></span><span data-i18n="nav.search">Поиск</span>
   </button>
   <button class="mobile-tab" id="mt-history"
     onclick="showView('history',document.querySelector('[data-view=history]'));loadHistory();setMobileTab(this)">
-    <span class="mt-icon">◷</span><span data-i18n="nav.history">История</span>
+    <span class="mt-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span><span data-i18n="nav.history">История</span>
   </button>
   <button class="mobile-tab" onclick="toggleMobileDrawer()">
-    <span class="mt-icon">☰</span><span data-i18n="fp.menu">Меню</span>
+    <span class="mt-icon"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></span><span data-i18n="fp.menu">Меню</span>
   </button>
 </nav>
 
