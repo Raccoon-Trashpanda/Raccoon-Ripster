@@ -2,7 +2,7 @@
 1001Tracklists tracklist source — no browser/Docker required.
 
 Recon (2026-06-01) showed the earlier "connection reset" was the user's own
-router (xkeen), not 1001TL anti-bot. On a healthy connection:
+router, not 1001TL anti-bot. On a healthy connection:
   • tracklist pages are fully SERVER-RENDERED — track names (meta itemprop
     "name" / "byArtist"), per-row hidden `cue_seconds`, and a cueValues <script>
     are all in the static HTML; the "enable JavaScript" string is only a
