@@ -757,3 +757,65 @@ html[data-skin="liquid"] .fp-pill span:not(.fp-ic) {
 }
 html[data-skin="liquid"] .fp-fmt-row{display:flex;justify-content:center;margin:-8px 0 10px;position:relative;z-index:2}
 html[data-skin="liquid"] #fp-fmt:not([hidden]){display:inline-flex !important}
+
+/* Unified Liquid Glass Transport Controls (.fp-prev / #fp-play / .fp-next) */
+html[data-skin="liquid"] #fullscreen-player .fp-controls{
+  display:flex !important;
+  align-items:center !important;
+  justify-content:center !important;
+  gap:22px !important;
+  margin:4px 0 8px !important;
+}
+html[data-skin="liquid"] #fullscreen-player .fp-ctrl{
+  background:rgba(255,255,255,.10) !important;
+  border:1px solid rgba(255,255,255,.20) !important;
+  backdrop-filter:blur(16px) saturate(1.4) !important;
+  -webkit-backdrop-filter:blur(16px) saturate(1.4) !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 8px 24px rgba(0,0,0,.35) !important;
+  color:#fff !important;
+  display:inline-flex !important;
+  align-items:center !important;
+  justify-content:center !important;
+  transition:transform .24s cubic-bezier(.32,1.28,.45,1),background .2s ease !important;
+}
+html[data-skin="liquid"] #fullscreen-player .fp-ctrl.fp-prev,
+html[data-skin="liquid"] #fullscreen-player .fp-ctrl.fp-next{
+  width:60px !important;
+  height:60px !important;
+  border-radius:999px !important;
+}
+html[data-skin="liquid"] #fullscreen-player .fp-ctrl .fp-tr{
+  width:28px !important;
+  height:28px !important;
+  fill:currentColor !important;
+}
+html[data-skin="liquid"] #fullscreen-player .fp-ctrl.fp-play{
+  width:84px !important;
+  height:84px !important;
+  border-radius:999px !important;
+  font-size:0 !important;
+  line-height:0 !important;
+  color:transparent !important;
+  background:linear-gradient(155deg,rgba(255,255,255,.26) 0%,rgba(255,255,255,.11) 55%,rgba(125,211,252,.22) 100%) !important;
+  border:1px solid rgba(255,255,255,.32) !important;
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.45),0 14px 34px rgba(0,0,0,.42),0 0 24px rgba(125,211,252,.18) !important;
+  position:relative !important;
+}
+html[data-skin="liquid"] #fullscreen-player .fp-ctrl.fp-play::before{
+  content:'' !important;
+  position:absolute !important;
+  inset:0 !important;
+  margin:auto !important;
+  width:38px !important;
+  height:38px !important;
+  background:#fff !important;
+  -webkit-mask:var(--fp-g-play) center/contain no-repeat !important;
+  mask:var(--fp-g-play) center/contain no-repeat !important;
+}
+html[data-skin="liquid"] #fullscreen-player .fp-ctrl.fp-play[data-st="pause"]::before{
+  -webkit-mask-image:var(--fp-g-pause) !important;
+  mask-image:var(--fp-g-pause) !important;
+}
+html[data-skin="liquid"] #fp-buffered{
+  background:rgba(255,255,255,.18) !important;
+}
