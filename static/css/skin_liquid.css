@@ -175,9 +175,10 @@ html[data-skin="liquid"] #_sr-menu{
   html[data-skin="liquid"] #preview-player{
     position:fixed !important;
     z-index:10050 !important;
+    overflow:visible !important;
     left:10px !important;
     right:10px !important;
-    bottom:calc(74px + env(safe-area-inset-bottom,0px)) !important;
+    bottom:calc(78px + env(safe-area-inset-bottom,0px)) !important;
     border-radius:20px !important;
     background:rgba(22,26,36,.86) !important;
     border:1px solid rgba(255,255,255,.20) !important;
@@ -979,4 +980,24 @@ html[data-skin="liquid"] .set-skin-seg button.active{
   border:1px solid rgba(255,255,255,.28) !important;
   border-radius:999px !important;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 4px 12px rgba(0,0,0,.25) !important;
+}
+/* Overflow menu (...) inside mini-player must never be clipped by overflow:hidden */
+html[data-skin="liquid"] #preview-player{
+  overflow:visible !important;
+}
+html[data-skin="liquid"] #preview-player > #pp-progress{
+  border-radius:inherit;
+  overflow:hidden;
+}
+html[data-skin="liquid"] #preview-player .pp-of-menu.open{
+  display:flex !important;
+  z-index:10260 !important;
+  bottom:48px !important;
+  right:0 !important;
+  background:rgba(20,23,32,.94) !important;
+  border:1px solid rgba(255,255,255,.22) !important;
+  border-radius:16px !important;
+  backdrop-filter:blur(16px) !important;
+  -webkit-backdrop-filter:blur(16px) !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 14px 36px rgba(0,0,0,.6) !important;
 }
