@@ -22,6 +22,12 @@
 (function () {
   const MAX_MS = 12000;              // дольше не держим ни при каких условиях
   let gone = false;
+  try {
+    if (sessionStorage.getItem('rp-booted') === '1') {
+      window.bootSplashHide = function () {};
+      return;
+    }
+  } catch (e) {}
 
   function build() {
     if (document.getElementById('boot-splash')) return;
@@ -55,6 +61,7 @@
   function hide(why) {
     if (gone) return;
     gone = true;
+    try { sessionStorage.setItem('rp-booted', '1'); } catch (e) {}
     const el = document.getElementById('boot-splash');
     if (!el) return;
     el.classList.add('off');

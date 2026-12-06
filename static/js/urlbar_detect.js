@@ -110,10 +110,51 @@ document.addEventListener('click', function(e){
   title.parentElement.classList.toggle('coll-open');
 });
 
+function _syncSettingsHub() {
+  const th = document.documentElement.dataset.theme || (S.config && S.config['ui-theme']) || 'dark';
+  document.querySelectorAll('#hub-theme-row .set-theme-dot').forEach(b => {
+    b.classList.toggle('is-on', b.dataset.theme === th);
+  });
+  const sk = (typeof getSkin === 'function') ? getSkin() : (document.documentElement.dataset.skin || 'classic');
+  document.querySelectorAll('#hub-skin-seg button').forEach(b => {
+    b.classList.toggle('is-on', b.dataset.skin === sk);
+  });
+  const f = (S.config && S.config['ui-font']) || localStorage.getItem('amd-font') || 'system';
+  const fsel = document.getElementById('hub-font-sel');
+  if (fsel) fsel.value = f;
+  const dv = document.getElementById('hub-design-val');
+  if (dv) dv.textContent = (S.config && S.config['ui-design']) || document.documentElement.dataset.design || 'Classic';
+  const fpv = document.getElementById('hub-fp-val');
+  if (fpv && typeof getFpStyle === 'function') {
+    const s = getFpStyle();
+    fpv.textContent = s === 'apple' ? (typeof t === 'function' ? t('pset.fp_style_apple') : 'Pure Minimal') : (s === 'fullbleed' ? (typeof t === 'function' ? t('pset.fp_style_fullbleed') : 'Full-Bleed') : 'Classic');
+  }
+}
+
+const _STAB_LABELS = {
+  global: 'Общие', files: 'Файлы и папки', player: 'Плеер',
+  apple: 'Apple Music', qobuz: 'Qobuz', deezer: 'Deezer', tidal: 'Tidal',
+  spotify: 'Spotify', soundcloud: 'SoundCloud', beatport: 'Beatport',
+  jiosaavn: 'JioSaavn', yandex: 'Яндекс.Музыка',
+  digs: 'Раскопки', releases: 'Релизы', about: 'О сервисе',
+};
+
 function showStab(id, btn) {
   document.querySelectorAll('.stab-panel').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.stab').forEach(b=>b.classList.remove('active'));
-  if(id==='global') {
+  const backBtn = document.getElementById('settings-back-btn');
+  const titleEl = document.getElementById('settings-view-title');
+  const subEl = document.getElementById('settings-sub-title');
+  if (backBtn) backBtn.style.display = (id === 'hub') ? 'none' : 'inline-flex';
+  if (titleEl) titleEl.style.display = (id === 'hub') ? '' : 'none';
+  if (subEl) {
+    subEl.style.display = (id === 'hub') ? 'none' : '';
+    subEl.textContent = _STAB_LABELS[id] || id;
+  }
+  if(id==='hub') {
+    const el=document.getElementById('stab-hub'); if(el) el.classList.add('active');
+    _syncSettingsHub();
+  } else if(id==='global') {
     const el=document.getElementById('stab-global'); if(el) el.classList.add('active');
   } else {
     const el=document.getElementById('stab-'+id); if(el) el.classList.add('active');

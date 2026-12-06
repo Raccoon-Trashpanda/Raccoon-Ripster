@@ -8,6 +8,43 @@
      Один слушатель на #releases-grid ловит все клики по [data-act].
      Старые inline onclick каждый раз вызывали event.stopPropagation();
      делегат делает то же самое, чтобы клики не всплывали до карточки. */
+  /* ── Измеренная битность скачанного (из истории) ──────────────────────────
+     Бейдж «24 бит / 96 кГц» на карточке релиза, который уже качали: цифры — по
+     ФАЙЛУ (пишет раннер), а не по флагу витрины. Нет замера — бейджа нет. */
+  var _depthByUrl = null, _depthAt = 0, _depthBusy = false;
+  function _depthBadge(rel) {
+    if (!_depthByUrl || !rel || !rel.url) return '';
+    var h = _depthByUrl[rel.url];
+    if (!h || !h.audio_bits) return '';
+    var hi = h.audio_bits, lo = h.audio_bits_min || hi, txt;
+    if (lo !== hi) txt = ti('history.audio_fmt_mixed', {lo: lo, hi: hi});
+    else if (h.audio_khz) txt = ti('history.audio_fmt', {bits: hi, khz: h.audio_khz});
+    else txt = ti('history.audio_fmt_nokhz', {bits: hi});
+    var style = hi > 16 ? '' : ' style="background:transparent;color:var(--muted)"';
+    return '<span class="rel-badge--hires rel-badge--depth"' + style +
+      ' title="' + esc(t('rl.dl_depth_title')) + '">' + esc(txt) + '</span>';
+  }
+  function _loadDepth() {
+    if (_depthBusy || (_depthByUrl && Date.now() - _depthAt < 60000)) return;
+    if (typeof api !== 'function') return;
+    if (typeof _isGuest === 'function' && _isGuest()) return;   // история загрузок владельца гостю не отдаётся
+    _depthBusy = true;
+    api('GET', '/api/history?limit=500').then(function (r) {
+      var m = {};
+      ((r && r.items) || []).forEach(function (h) {
+        if (h.status === 'done' && h.audio_bits && h.url && !m[h.url]) m[h.url] = h;
+      });
+      _depthByUrl = m; _depthAt = Date.now();
+      // Уже нарисованные карточки: дописываем бейдж, не перерисовывая сетку.
+      document.querySelectorAll('.rel-card .rel-dl-btn[data-url]').forEach(function (b) {
+        var card = b.closest('.rel-card'), ttl = card && card.querySelector('.rel-title');
+        if (!ttl || ttl.querySelector('.rel-badge--depth')) return;
+        var html = _depthBadge({url: b.dataset.url});
+        if (html) ttl.insertAdjacentHTML('beforeend', html);
+      });
+    }).catch(function () {}).then(function () { _depthBusy = false; });
+  }
+
   var _bound = false;
   function _ensureBound() {
     if (_bound) return;
@@ -129,6 +166,34 @@
       bbcScheduleToggle(el, el.dataset.channel || '', el.dataset.start || '',
         Number(el.dataset.duration) || 0, el.dataset.title, el.dataset.artist, el.dataset.cover || '');
   };
+  _actions['queue-listen'] = function (el) {
+    if (typeof queueRelease === 'function')
+      queueRelease(el.dataset.service, el.dataset.url, el.dataset.title, el.dataset.artist, el.dataset.cover);
+  };
+  _actions['send-to-bot'] = async function (el) {
+    const url = el.dataset.url || '';
+    if (!url) return;
+    const svc = el.dataset.service || '';
+    const card = el.closest('.rel-card');
+    const qSel = card ? card.querySelector('.rel-q-select') : null;
+    const quality = qSel ? (qSel.value || '') : '';
+    try {
+      const res = await api('POST', '/api/bot/send-task', { url, service: svc, quality });
+      if (res && res.ok) {
+        toast((t('toast.sent_to_bot') !== 'toast.sent_to_bot') ? t('toast.sent_to_bot') : 'Sent to Telegram bot', 'var(--green)');
+      } else {
+        const msg = (res && res.error === 'bot_not_linked')
+          ? ((t('toast.bot_not_linked') !== 'toast.bot_not_linked') ? t('toast.bot_not_linked') : 'Account not linked to Telegram bot')
+          : ((res && res.error) || t('t.error_c'));
+        toast(msg, 'var(--orange)');
+      }
+    } catch (e) {
+      const msg = (e && e.message && e.message.includes('bot_not_linked'))
+        ? ((t('toast.bot_not_linked') !== 'toast.bot_not_linked') ? t('toast.bot_not_linked') : 'Account not linked to Telegram bot')
+        : (t('t.error_c') + (e && e.message ? e.message : ''));
+      toast(msg, 'var(--orange)');
+    }
+  };
 
   /* ── Утилиты ────────────────────────────────────────────────────────────── */
   function _d(el, k, fb) { return el.dataset[k] !== undefined ? el.dataset[k] : (fb || ''); }
@@ -159,7 +224,9 @@
     var baseBorder = isNew ? 'rgba(62,207,170,.55)' : 'var(--border)';
     var isSpotify = rel.service === 'spotify';
 
-    var hiresBadge = rel.hires ? '<span class="rel-badge--hires">HI-RES</span>' : '';
+    _loadDepth();
+    // Измерено по файлу — приоритетнее флага витрины «HI-RES».
+    var hiresBadge = _depthBadge(rel) || (rel.hires ? '<span class="rel-badge--hires">HI-RES</span>' : '');
 
     var qualSelect = isSpotify ? '' :
       '<select class="rel-q-select" data-svc="' + esc(rel.service) + '" title="' + esc(t('rl.quality_label')) + '">' +
@@ -227,10 +294,22 @@
         // живёт в меню: те же кнопки с теми же data-act, поэтому обработчики и код,
         // читающий карточку (.rel-q-select, .rel-lyrics-chk), не менялись.
         '<div class="rel-cta">' +
+          '<button class="rel-act-ico rel-act-play" data-act="play"' +
+            ' data-service="' + esc(rel.service) + '" data-url="' + esc(rel.url) + '"' +
+            ' data-title="' + esc(rel.title) + '" data-artist="' + esc(rel.artist) + '"' +
+            ' data-cover="' + esc(rel.cover || '') + '"' +
+            ' title="' + esc(t('rl.listen')) + '" aria-label="' + esc(t('rl.listen')) + '">\u25B6</button>' +
+          '<button class="rel-act-ico rel-act-queue" data-act="queue-listen"' +
+            ' data-service="' + esc(rel.service) + '" data-url="' + esc(rel.url) + '"' +
+            ' data-title="' + esc(rel.title) + '" data-artist="' + esc(rel.artist) + '"' +
+            ' data-cover="' + esc(rel.cover || '') + '"' +
+            ' title="' + esc(t('rl.queue_listen') !== 'rl.queue_listen' ? t('rl.queue_listen') : 'Add to queue') + '"' +
+            ' aria-label="' + esc(t('rl.queue_listen') !== 'rl.queue_listen' ? t('rl.queue_listen') : 'Add to queue') + '">+\u266B</button>' +
           '<button class="rel-dl-btn" data-act="download"' +
             ' data-service="' + esc(rel.service) + '" data-url="' + esc(rel.url) + '"' +
-            ' data-title="' + esc(rel.title) + '" data-artist="' + esc(rel.artist) + '">' +
-            esc(t('btn.download')) + '</button>' +
+            ' data-title="' + esc(rel.title) + '" data-artist="' + esc(rel.artist) + '"' +
+            ' title="' + esc(t('btn.download')) + '">' +
+            '<span class="rel-dl-ico">\u2B07</span><span class="rel-dl-lbl">' + esc(t('btn.download')) + '</span></button>' +
           _moreBtn() +
         '</div>' +
         '<div class="rel-menu" role="menu" hidden>' +
@@ -238,10 +317,13 @@
             ' data-service="' + esc(rel.service) + '" data-album-id="' + esc(rel.id) + '"' +
             (isComp ? ' data-names-csv="' + esc(featCsv) + '"' : '') +
             ' class="rel-m-row">' + esc(t('rl.m_tracklist')) + '</button>' : '') +
-          '<button role="menuitem" data-ic="⚡" data-act="smart-download" class="rel-m-row rel-m-row--smart"' +
+          '<button role="menuitem" data-ic="🤖" data-act="send-to-bot" class="rel-m-row"' +
+            ' data-service="' + esc(rel.service) + '" data-url="' + esc(rel.url) + '">' +
+            esc(t('rl.m_send_bot') !== 'rl.m_send_bot' ? t('rl.m_send_bot') : 'Send to bot') + '</button>' +
+          '<button role="menuitem" data-ic="⚡" data-act="smart-download" class="rel-m-row rel-m-row--smart owner-only"' +
             ' data-url="' + esc(rel.url) + '" data-title="' + esc(rel.title) + '" data-artist="' + esc(rel.artist) + '"' +
             ' title="' + esc(t('rl.auto_src')) + '">' + esc(t('rl.m_auto')) + '</button>' +
-          '<div class="rel-avail"><button role="menuitem" data-ic="🌐" class="rel-m-row" data-act="check-avail" data-keep="1"' +
+          '<div class="rel-avail owner-only"><button role="menuitem" data-ic="🌐" class="rel-m-row" data-act="check-avail" data-keep="1"' +
             ' data-url="' + esc(rel.url) + '" data-title="' + esc(rel.title) + '" data-artist="' + esc(rel.artist) + '"' +
             ' title="' + esc(t('rl.avail_hint')) + '">' + esc(t('rl.m_avail')) + '</button></div>' +
           '<div class="rel-m-sep"></div>' +
@@ -336,6 +418,9 @@
           (isBbc && !liveStart ? '<button role="menuitem" data-ic="≡" data-act="bbc-cue" class="rel-m-row"' +
             ' data-pid="' + esc(pid) + '" data-title="' + esc(rel.title) + '" data-artist="' + esc(rel.artist) + '">' +
             esc(t('b.dl_cue')) + '</button>' : '') +
+          '<button role="menuitem" data-ic="🤖" data-act="send-to-bot" class="rel-m-row"' +
+            ' data-service="' + esc(rel.service) + '" data-url="' + esc(rel.url) + '">' +
+            esc(t('rl.m_send_bot') !== 'rl.m_send_bot' ? t('rl.m_send_bot') : 'Send to bot') + '</button>' +
           '<button role="menuitem" data-ic="' + (isFav ? '★' : '☆') + '" data-act="toggle-fav" data-uid="' + esc(uid) + '"' +
             ' class="rel-m-row' + (isFav ? ' rel-m-row--fav-on' : '') + '">' + esc(isFav ? t('sc2.unfav') : t('sc2.fav')) + '</button>' +
           '<button role="menuitem" data-ic="⎘" data-act="copy-link" data-url="' + esc(rel.url) + '"' +
@@ -384,24 +469,41 @@
     if (!_openCard) return;
     var c = _openCard; _openCard = null;
     c.classList.remove('rel-menu-open');
-    var m = c.querySelector('.rel-menu'), b = c.querySelector('.rel-more-btn');
-    if (m) { m.hidden = true; m.classList.remove('rel-menu--up', 'rel-menu--right'); }
+    var m = c.querySelector('.rel-menu') || c._relMenuEl;
+    var b = c.querySelector('.rel-more-btn');
+    if (m) {
+      m.hidden = true;
+      m.classList.remove('rel-menu--up', 'rel-menu--right');
+      m.style.position = ''; m.style.top = ''; m.style.left = ''; m.style.zIndex = '';
+      if (m._relHome && m.parentNode !== m._relHome) m._relHome.appendChild(m);
+    }
     if (b) b.setAttribute('aria-expanded', 'false');
   }
   function _menuOpen(card) {
     _menuClose();
-    var m = card.querySelector('.rel-menu'), b = card.querySelector('.rel-more-btn');
+    var m = card.querySelector('.rel-menu') || card._relMenuEl, b = card.querySelector('.rel-more-btn');
     if (!m) return;
     _openCard = card;
+    card._relMenuEl = m;
+    m._relHome = m.parentNode;
     card.classList.add('rel-menu-open');
+    document.body.appendChild(m);
     m.hidden = false;
     if (b) b.setAttribute('aria-expanded', 'true');
-    // Раскрываем вниз; не влезает в видимую часть прокрутки — вверх. По ширине так же.
-    var sc = card.closest('.view-body, .view') || document.documentElement;
-    var lim = sc.getBoundingClientRect(), r = m.getBoundingClientRect();
-    var bottom = Math.min(lim.bottom, window.innerHeight), right = Math.min(lim.right, window.innerWidth);
-    if (r.bottom > bottom - 8 && r.top - r.height > lim.top) m.classList.add('rel-menu--up');
-    if (r.right > right - 8) m.classList.add('rel-menu--right');
+    if (window.innerWidth > 768) {
+      var anchor = (b || card).getBoundingClientRect();
+      m.style.position = 'fixed';
+      m.style.zIndex = '99999';
+      var left = Math.max(8, Math.min(anchor.left, window.innerWidth - 248));
+      var top = anchor.bottom + 6;
+      m.style.left = left + 'px';
+      m.style.top = top + 'px';
+      var r = m.getBoundingClientRect();
+      if (r.bottom > window.innerHeight - 10 && anchor.top - r.height > 10) {
+        m.classList.add('rel-menu--up');
+        m.style.top = Math.max(8, anchor.top - r.height - 6) + 'px';
+      }
+    }
     var first = m.querySelector('.rel-m-row');
     if (first && first.focus) try { first.focus({preventScroll: true}); } catch (e) {}
   }
@@ -418,7 +520,7 @@
       var inMenu = e.target.closest && e.target.closest('.rel-menu');
       if (!inMenu) { if (!(e.target.closest && e.target.closest('.rel-more-btn'))) _menuClose(); return; }
       var row = e.target.closest('.rel-m-row');
-      if (row && !row.querySelector('[data-keep]') && !row.dataset.keep && !e.target.closest('.rel-avail')) setTimeout(_menuClose, 0);
+      if (row && !row.querySelector('[data-keep]') && !row.dataset.keep && !e.target.closest('.rel-avail')) setTimeout(_menuClose, 80);
     }, true);
     document.addEventListener('keydown', function (e) {
       if (!_openCard) return;
@@ -433,7 +535,7 @@
     });
     // Правая кнопка по карточке — то же меню (на ПК это привычнее трёх точек).
     document.addEventListener('contextmenu', function (e) {
-      var card = e.target.closest && e.target.closest('#releases-grid .rel-card');
+      var card = e.target.closest && e.target.closest('.rel-card');
       if (!card || e.target.closest('.rel-menu') || !card.querySelector('.rel-menu')) return;
       e.preventDefault();
       _menuOpen(card);

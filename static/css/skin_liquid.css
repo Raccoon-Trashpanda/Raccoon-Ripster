@@ -1,0 +1,554 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   Glisse 1.0 Liquid Glass — опциональный скин (включается в Настройках → Форма)
+   Подключается при html[data-skin="liquid"] (и в превью #skin-picker).
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+[data-skin="liquid"]{
+  --k-accent:#7dd3fc;
+  --k-page:radial-gradient(120% 80% at 15% 0%,rgba(56,189,248,.16) 0%,transparent 55%),
+           radial-gradient(100% 70% at 90% 10%,rgba(192,132,252,.14) 0%,transparent 52%),
+           #090b10;
+  --k-card:linear-gradient(135deg,rgba(255,255,255,.11),rgba(255,255,255,.04));
+  --k-line:rgba(255,255,255,.17);
+  --k-line2:rgba(255,255,255,.30);
+  --k-ink3:rgba(255,255,255,.68);
+  --k-radius:20px;
+  --k-radius-sm:14px;
+  --k-cover-r:12px;
+  --k-grid-min:200px;
+  --k-gap:14px;
+  --k-fs:1.0;
+  --k-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 10px 30px rgba(0,0,0,.38);
+  --k-glow:inset 0 1px 0 rgba(255,255,255,.28),0 14px 38px rgba(56,189,248,.14);
+  --k-blur:blur(22px) saturate(185%);
+}
+
+html[data-skin="liquid"][data-theme="light"],
+html[data-skin="liquid"][data-theme="sepia"],
+html[data-theme="light"] [data-skin="liquid"],
+html[data-theme="sepia"] [data-skin="liquid"]{
+  --k-accent:#0284c7;
+  --k-page:radial-gradient(120% 80% at 15% 0%,rgba(56,189,248,.18) 0%,transparent 55%),
+           #eef2f8;
+  --k-card:linear-gradient(135deg,rgba(255,255,255,.72),rgba(255,255,255,.48));
+  --k-line:rgba(15,23,42,.12);
+  --k-line2:rgba(15,23,42,.22);
+  --k-ink3:rgba(15,23,42,.62);
+  --k-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 10px 28px rgba(15,23,42,.08);
+  --k-glow:inset 0 1px 0 rgba(255,255,255,.95),0 14px 36px rgba(2,132,199,.14);
+}
+
+/* ── Глобальные поверхности Liquid Glass ─────────────────────────────────── */
+html[data-skin="liquid"] body{
+  background:var(--k-page) !important;
+}
+html[data-skin="liquid"] .main{
+  background:transparent !important;
+}
+
+html[data-skin="liquid"] .topbar{
+  background:linear-gradient(165deg,rgba(32,35,44,.66) 0%,rgba(14,16,22,.82) 100%) !important;
+  backdrop-filter:blur(14px) saturate(160%) contrast(1.08) !important;
+  -webkit-backdrop-filter:blur(14px) saturate(160%) contrast(1.08) !important;
+  border-bottom:1px solid rgba(255,255,255,.16) !important;
+  box-shadow:inset 0 -1px 0 rgba(255,255,255,.10),0 8px 28px rgba(0,0,0,.35);
+}
+
+html[data-skin="liquid"] .sidebar{
+  background:rgba(13,16,23,.84) !important;
+  border-right:1px solid rgba(255,255,255,.14) !important;
+}
+
+/* ── Контролы, кнопки, фильтры — стеклянные капсулы с Fresnel-бликом ─────── */
+html[data-skin="liquid"] .rel-src-btn,
+html[data-skin="liquid"] .rel-ctl,
+html[data-skin="liquid"] .rel-tab,
+html[data-skin="liquid"] .rel-alpha-btn{
+  background:linear-gradient(155deg,rgba(255,255,255,.14) 0%,rgba(255,255,255,.04) 45%,rgba(125,211,252,.06) 100%),rgba(28,28,32,.58) !important;
+  border:none !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.40),inset 0 -1px 0 rgba(255,255,255,.10),inset 1px 0 0 rgba(255,255,255,.16),0 2px 8px rgba(0,0,0,.22) !important;
+  border-radius:999px !important;
+}
+html[data-skin="liquid"] .rel-tab.active{
+  background:linear-gradient(155deg,rgba(255,255,255,.24) 0%,rgba(255,255,255,.08) 50%,rgba(56,189,248,.16) 100%) !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 0 12px rgba(255,255,255,.10),0 0 14px rgba(125,211,252,.18) !important;
+  color:#fff !important;
+  text-shadow:0 0 8px rgba(255,255,255,.30);
+}
+
+/* ── Карточки и строки списков: реальный Fresnel Liquid Glass без OOM на iOS ─ */
+html[data-skin="liquid"] #releases-grid .rel-card,
+html[data-skin="liquid"] #search-results .sr-card,
+html[data-skin="liquid"] .set-hub-card{
+  position:relative;
+  background:linear-gradient(155deg,rgba(255,255,255,.12) 0%,rgba(255,255,255,.03) 42%,rgba(125,211,252,.05) 100%),rgba(24,26,32,.62) !important;
+  border:none !important;
+  border-radius:18px !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.42),inset 0 -1px 0 rgba(255,255,255,.10),inset 1px 0 0 rgba(255,255,255,.16),0 2px 10px rgba(0,0,0,.24) !important;
+}
+html[data-skin="liquid"] #releases-grid .rel-card{
+  border-left:3px solid var(--svc-clr,rgba(125,211,252,.7)) !important;
+}
+html[data-skin="liquid"] #releases-grid .rel-card::before,
+html[data-skin="liquid"] #search-results .sr-card::before,
+html[data-skin="liquid"] .set-hub-card::before{
+  content:"";position:absolute;top:0;left:12px;right:12px;height:1px;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.42),transparent);
+  pointer-events:none;
+}
+html[data-skin="liquid"] #releases-grid .rel-card:hover,
+html[data-skin="liquid"] #search-results .sr-card:hover{
+  background:linear-gradient(155deg,rgba(255,255,255,.17) 0%,rgba(255,255,255,.05) 45%,rgba(125,211,252,.09) 100%),rgba(30,32,40,.72) !important;
+}
+html[data-skin="liquid"] #releases-grid .rel-cover-wrap{
+  border-radius:11px !important;
+  box-shadow:0 4px 12px rgba(0,0,0,.35);
+}
+html[data-skin="liquid"] #releases-grid .rel-act-ico,
+html[data-skin="liquid"] #releases-grid .rel-more-btn,
+html[data-skin="liquid"] #releases-grid .rel-cta .rel-dl-btn{
+  background:rgba(255,255,255,.10) !important;
+  border:1px solid rgba(255,255,255,.20) !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.24);
+  border-radius:999px !important;
+}
+html[data-skin="liquid"] #releases-grid .rel-act-ico:hover,
+html[data-skin="liquid"] #releases-grid .rel-more-btn:hover,
+html[data-skin="liquid"] #releases-grid .rel-cta .rel-dl-btn:hover{
+  background:rgba(255,255,255,.18) !important;
+  border-color:rgba(255,255,255,.34) !important;
+}
+
+/* ── Выпадающие меню и контекстные шторки ────────────────────────────────── */
+html[data-skin="liquid"] .rel-src-pop,
+html[data-skin="liquid"] .rel-menu,
+html[data-skin="liquid"] #_sr-menu{
+  background:rgba(20,23,32,.78) !important;
+  border:1px solid rgba(255,255,255,.22) !important;
+  backdrop-filter:blur(28px) saturate(190%) !important;
+  -webkit-backdrop-filter:blur(28px) saturate(190%) !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 18px 46px rgba(0,0,0,.58) !important;
+}
+
+/* ── Мобильная версия Glisse 1.0 Liquid Glass ────────────────────────────── */
+@media (max-width:699px){
+  /* Плавающая стеклянная нижняя док-капсула */
+  html[data-skin="liquid"] .mobile-tabbar{
+    left:10px !important;
+    right:10px !important;
+    bottom:calc(8px + env(safe-area-inset-bottom,0px)) !important;
+    width:calc(100% - 20px) !important;
+    max-width:calc(100vw - 20px) !important;
+    margin:0 !important;
+    box-sizing:border-box !important;
+    overflow:hidden !important;
+    border-radius:999px !important;
+    padding:4px 6px !important;
+    background:rgba(20,23,32,.84) !important;
+    border:1px solid rgba(255,255,255,.20) !important;
+    backdrop-filter:blur(12px) !important;
+    -webkit-backdrop-filter:blur(12px) !important;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 14px 36px rgba(0,0,0,.55) !important;
+  }
+  html[data-skin="liquid"] .mobile-tabbar .mobile-tab{
+    position:relative;z-index:2;transition:color .25s ease,transform .18s ease;
+  }
+  html[data-skin="liquid"] .mobile-tabbar .mobile-tab:active{transform:scale(.93)}
+  html[data-skin="liquid"] .mobile-tabbar .mobile-tab.active{
+    background:transparent !important;
+    box-shadow:none !important;
+    color:#7dd3fc !important;
+  }
+  .lg-tab-pill{display:none}
+  html[data-skin="liquid"] .lg-tab-pill{
+    display:block;position:absolute;top:4px;left:0;height:calc(100% - 8px);
+    border-radius:999px;pointer-events:none;z-index:1;
+    background:linear-gradient(155deg,rgba(255,255,255,.22) 0%,rgba(255,255,255,.07) 55%,rgba(56,189,248,.16) 100%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.46),inset 0 -1px 0 rgba(255,255,255,.10),0 4px 16px rgba(0,0,0,.35);
+    will-change:transform,width;
+    transition:transform .46s cubic-bezier(.32,1.28,.45,1),width .46s cubic-bezier(.32,1.28,.45,1);
+  }
+
+  /* Плавающий стеклянный мини-плеер над доком */
+  html[data-skin="liquid"] #preview-player{
+    left:10px !important;
+    right:10px !important;
+    bottom:calc(72px + env(safe-area-inset-bottom,0px)) !important;
+    border-radius:20px !important;
+    background:rgba(22,26,36,.86) !important;
+    border:1px solid rgba(255,255,255,.20) !important;
+    backdrop-filter:blur(12px) !important;
+    -webkit-backdrop-filter:blur(12px) !important;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.26),0 12px 32px rgba(0,0,0,.52) !important;
+  }
+
+  /* Стеклянный bottom-sheet контекстного меню */
+  html[data-skin="liquid"] .rel-menu.rel-menu--open,
+  html[data-skin="liquid"] #_sr-menu{
+    border-top-left-radius:24px !important;
+    border-top-right-radius:24px !important;
+    border-top:1px solid rgba(255,255,255,.28) !important;
+    background:linear-gradient(180deg,rgba(28,32,44,.84),rgba(16,19,27,.92)) !important;
+    backdrop-filter:blur(32px) saturate(200%) !important;
+    -webkit-backdrop-filter:blur(32px) saturate(200%) !important;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.30),0 -14px 44px rgba(0,0,0,.65) !important;
+  }
+
+  /* Чуть больше нижнего отступа у ленты, чтобы док не перекрывал последнюю плитку */
+  html[data-skin="liquid"] .view-body{
+    padding-bottom:92px !important;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   GLISSE 1.0 — LIQUID MOTION LAYER
+   Apple-style spring physics for the entire Liquid Glass skin.
+   Append to the end of skin_liquid.css.
+   All motion is scoped to html[data-skin="liquid"] so other skins are inert.
+   GPU-only properties: transform / opacity (plus cheap color+shadow lerps).
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── Motion tokens ───────────────────────────────────────────────────────── */
+html[data-skin="liquid"]{
+  --lg-spring:   cubic-bezier(.32,1.28,.45,1);   /* overshoot spring */
+  --lg-out:      cubic-bezier(.22,1,.36,1);      /* decelerating ease */
+  --lg-t-press:  110ms;
+  --lg-t-fast:   200ms;
+  --lg-t-base:   320ms;
+  --lg-t-slow:   520ms;
+  --lg-stagger:  34ms;
+  --lg-lift:     -4px;
+  --lg-press:    .98;
+  --lg-press-sm: .95;
+}
+
+/* ── Shared keyframes ────────────────────────────────────────────────────── */
+@keyframes lgFadeUp{
+  0%   { opacity:0; transform:translate3d(0,16px,0) scale(.985); }
+  55%  { opacity:1; }
+  100% { opacity:1; transform:translate3d(0,0,0) scale(1); }
+}
+@keyframes lgViewIn{
+  from { opacity:0; transform:translate3d(0,8px,0)  scale(.992); }
+  to   { opacity:1; transform:translate3d(0,0,0)    scale(1); }
+}
+@keyframes lgModalIn{
+  0%   { opacity:0; transform:translate3d(0,14px,0) scale(.94); }
+  100% { opacity:1; transform:translate3d(0,0,0)    scale(1); }
+}
+@keyframes lgSheetIn{
+  0%   { opacity:.35; transform:translate3d(0,100%,0) scale(.985); }
+  100% { opacity:1;    transform:translate3d(0,0,0)    scale(1); }
+}
+@keyframes lgDrawerIn{
+  0%   { opacity:.35; transform:translate3d(-102%,0,0); }
+  100% { opacity:1;   transform:translate3d(0,0,0); }
+}
+@keyframes lgBackdropIn{
+  from { opacity:0; }
+  to   { opacity:1; }
+}
+@keyframes lgToastIn{
+  0%   { opacity:0; transform:translate3d(0,18px,0) scale(.92); }
+  100% { opacity:1; transform:translate3d(0,0,0)    scale(1); }
+}
+@keyframes lgToastOut{
+  0%   { opacity:1; transform:translate3d(0,0,0)    scale(1); }
+  100% { opacity:0; transform:translate3d(0,10px,0) scale(.96); }
+}
+@keyframes lgShimmer{
+  from { transform:translate3d(-115%,0,0); }
+  to   { transform:translate3d(115%,0,0); }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   1. VIEW TRANSITIONS
+   ═══════════════════════════════════════════════════════════════════════════ */
+html[data-skin="liquid"] .view{
+  will-change:transform,opacity;
+  backface-visibility:hidden;
+}
+html[data-skin="liquid"] .view.active{
+  animation:lgViewIn var(--lg-t-base) var(--lg-out) backwards;
+  transform-origin:50% 0%;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   2. CARDS, LISTS & ROWS — entrance, hover lift, tactile press
+   ═══════════════════════════════════════════════════════════════════════════ */
+html[data-skin="liquid"] :is(.release-card,.album-card,.track-row,.queue-item,.gh-row){
+  --lg-i:0;
+  transform:translate3d(0,0,0) scale(1);
+  backface-visibility:hidden;
+  transition:
+    transform   var(--lg-t-fast) var(--lg-spring),
+    box-shadow  var(--lg-t-base) var(--lg-out),
+    border-color var(--lg-t-base) var(--lg-out),
+    background-color var(--lg-t-base) var(--lg-out),
+    opacity     var(--lg-t-fast) var(--lg-out);
+  animation:lgFadeUp var(--lg-t-base) var(--lg-out) backwards;
+  animation-delay:calc(var(--lg-i) * var(--lg-stagger));
+}
+
+/* Stagger index (JS may override with style="--lg-i:N" on virtualised lists) */
+html[data-skin="liquid"] :where(.release-card,.album-card,.track-row,.queue-item,.gh-row):nth-child(1){--lg-i:0}
+html[data-skin="liquid"] :where(.release-card,.album-card,.track-row,.queue-item,.gh-row):nth-child(2){--lg-i:1}
+html[data-skin="liquid"] :where(.release-card,.album-card,.track-row,.queue-item,.gh-row):nth-child(3){--lg-i:2}
+html[data-skin="liquid"] :where(.release-card,.album-card,.track-row,.queue-item,.gh-row):nth-child(4){--lg-i:3}
+html[data-skin="liquid"] :where(.release-card,.album-card,.track-row,.queue-item,.gh-row):nth-child(5){--lg-i:4}
+html[data-skin="liquid"] :where(.release-card,.album-card,.track-row,.queue-item,.gh-row):nth-child(6){--lg-i:5}
+html[data-skin="liquid"] :where(.release-card,.album-card,.track-row,.queue-item,.gh-row):nth-child(7){--lg-i:6}
+html[data-skin="liquid"] :where(.release-card,.album-card,.track-row,.queue-item,.gh-row):nth-child(8){--lg-i:7}
+html[data-skin="liquid"] :where(.release-card,.album-card,.track-row,.queue-item,.gh-row):nth-child(9){--lg-i:8}
+html[data-skin="liquid"] :where(.release-card,.album-card,.track-row,.queue-item,.gh-row):nth-child(10){--lg-i:9}
+html[data-skin="liquid"] :where(.release-card,.album-card,.track-row,.queue-item,.gh-row):nth-child(n+11){--lg-i:10}
+
+/* Hover lift — pointer devices only (avoids sticky hover on touch) */
+@media (hover:hover) and (pointer:fine){
+  html[data-skin="liquid"] :is(.release-card,.album-card):hover{
+    transform:translate3d(0,var(--lg-lift),0) scale(1.012);
+  }
+  html[data-skin="liquid"] .release-card:hover .rel-cover-wrap,
+  html[data-skin="liquid"] .album-card:hover .album-cover-wrap{
+    transform:translate3d(0,-2px,0) scale(1.015);
+  }
+  html[data-skin="liquid"] :is(.track-row,.queue-item,.gh-row):hover{
+    transform:translate3d(2px,0,0) scale(1.004);
+  }
+}
+
+/* Tactile press */
+html[data-skin="liquid"] :is(.release-card,.album-card):active{
+  transform:translate3d(0,-1px,0) scale(var(--lg-press));
+  transition-duration:var(--lg-t-press);
+}
+html[data-skin="liquid"] :is(.track-row,.queue-item,.gh-row):active{
+  transform:translate3d(0,0,0) scale(var(--lg-press));
+  transition-duration:var(--lg-t-press);
+}
+
+/* Cover art gets its own springy translate */
+html[data-skin="liquid"] :is(.rel-cover-wrap,.album-cover-wrap){
+  transition:transform var(--lg-t-fast) var(--lg-spring);
+  will-change:transform;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   3. MODALS, SHEETS, DRAWERS & BACKDROPS
+   ═══════════════════════════════════════════════════════════════════════════ */
+html[data-skin="liquid"] .modal-box{
+  transform-origin:50% 62%;
+  will-change:transform,opacity;
+  animation:lgModalIn var(--lg-t-base) var(--lg-spring) backwards;
+}
+
+html[data-skin="liquid"] #mobile-drawer{
+  transform-origin:left center;
+  will-change:transform,opacity;
+  animation:lgDrawerIn var(--lg-t-slow) var(--lg-spring) backwards;
+}
+
+html[data-skin="liquid"] .fp-overlay{
+  transform-origin:50% 100%;
+  will-change:transform,opacity;
+  animation:lgSheetIn var(--lg-t-slow) var(--lg-spring) backwards;
+}
+
+/* Bottom-sheet menus on mobile reuse the sheet motion */
+@media (max-width:699px){
+  html[data-skin="liquid"] .rel-menu.rel-menu--open,
+  html[data-skin="liquid"] #_sr-menu{
+    transform-origin:50% 100%;
+    will-change:transform,opacity;
+    animation:lgSheetIn var(--lg-t-base) var(--lg-spring) backwards;
+  }
+}
+
+/* Backdrop fade (covers every known scrim class in the app) */
+html[data-skin="liquid"] :is(
+  .modal-backdrop,
+  .modal-overlay,
+  .drawer-backdrop,
+  .drawer-scrim,
+  .sheet-backdrop,
+  .fp-backdrop,
+  .rel-src-pop,
+  .rel-menu
+){
+  animation:lgBackdropIn var(--lg-t-fast) var(--lg-out) backwards;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   4. BUTTONS, CHIPS, PILLS & TOGGLES — magnetic press + glow lerp
+   ═══════════════════════════════════════════════════════════════════════════ */
+html[data-skin="liquid"] :is(
+  .btn,
+  .chip,
+  .pill,
+  .toggle,
+  .switch,
+  .rel-tab,
+  .rel-ctl,
+  .rel-src-btn,
+  .rel-alpha-btn,
+  .rel-act-ico,
+  .rel-more-btn,
+  .rel-dl-btn,
+  .mobile-tab
+){
+  transform:translate3d(0,0,0) scale(1);
+  backface-visibility:hidden;
+  -webkit-tap-highlight-color:transparent;
+  transition:
+    transform     var(--lg-t-fast) var(--lg-spring),
+    background-color var(--lg-t-base) var(--lg-out),
+    border-color  var(--lg-t-base) var(--lg-out),
+    box-shadow    var(--lg-t-base) var(--lg-out),
+    color         var(--lg-t-fast) var(--lg-out),
+    opacity       var(--lg-t-fast) var(--lg-out);
+}
+
+@media (hover:hover) and (pointer:fine){
+  html[data-skin="liquid"] :is(
+    .btn,
+    .chip,
+    .pill,
+    .rel-tab,
+    .rel-ctl,
+    .rel-src-btn,
+    .rel-act-ico,
+    .rel-more-btn,
+    .rel-dl-btn
+  ):hover{
+    transform:translate3d(0,-1px,0) scale(1.02);
+  }
+}
+
+/* Press — springs back with overshoot on release */
+html[data-skin="liquid"] :is(
+  .btn,
+  .chip,
+  .pill,
+  .toggle,
+  .switch,
+  .rel-tab,
+  .rel-ctl,
+  .rel-src-btn,
+  .rel-alpha-btn,
+  .rel-act-ico,
+  .rel-more-btn,
+  .rel-dl-btn,
+  .mobile-tab
+):active{
+  transform:translate3d(0,0,0) scale(var(--lg-press-sm));
+  transition-duration:var(--lg-t-press);
+}
+
+/* Toggle knob gets its own spring when checked */
+html[data-skin="liquid"] :is(.toggle,.switch) :is(.knob,.toggle-knob,.switch-knob){
+  transition:transform var(--lg-t-fast) var(--lg-spring),
+             background-color var(--lg-t-fast) var(--lg-out);
+  will-change:transform;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   5. TOASTS & SKELETONS
+   ═══════════════════════════════════════════════════════════════════════════ */
+html[data-skin="liquid"] .toast{
+  transform-origin:50% 100%;
+  will-change:transform,opacity;
+  animation:lgToastIn var(--lg-t-base) var(--lg-spring) backwards;
+}
+html[data-skin="liquid"] :is(.toast.is-hiding,.toast.hide,.toast.is-leaving){
+  animation:lgToastOut var(--lg-t-fast) var(--lg-out) forwards;
+}
+
+/* Shimmer is done on a pseudo-element so only `transform` is animated */
+html[data-skin="liquid"] .skeleton{
+  position:relative;
+  overflow:hidden;
+  isolation:isolate;
+  border-radius:inherit;
+}
+html[data-skin="liquid"] .skeleton::after{
+  content:"";
+  position:absolute;
+  inset:0;
+  z-index:1;
+  pointer-events:none;
+  border-radius:inherit;
+  background:linear-gradient(
+    100deg,
+    transparent 18%,
+    rgba(255,255,255,.16) 46%,
+    rgba(125,211,252,.14) 54%,
+    transparent 82%
+  );
+  transform:translate3d(-115%,0,0);
+  animation:lgShimmer 1.5s var(--lg-out) infinite;
+  will-change:transform;
+}
+html[data-skin="liquid"][data-theme="light"] .skeleton::after,
+html[data-theme="light"] [data-skin="liquid"] .skeleton::after,
+html[data-skin="liquid"][data-theme="sepia"] .skeleton::after,
+html[data-theme="sepia"] [data-skin="liquid"] .skeleton::after{
+  background:linear-gradient(
+    100deg,
+    transparent 18%,
+    rgba(15,23,42,.06) 46%,
+    rgba(2,132,199,.10) 54%,
+    transparent 82%
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   6. REDUCED MOTION — kill heavy transforms & infinite loops
+   ═══════════════════════════════════════════════════════════════════════════ */
+@media (prefers-reduced-motion: reduce){
+  html[data-skin="liquid"] *,
+  html[data-skin="liquid"] *::before,
+  html[data-skin="liquid"] *::after{
+    animation-duration:.001ms !important;
+    animation-delay:0s !important;
+    animation-iteration-count:1 !important;
+    transition-duration:.001ms !important;
+    transition-delay:0s !important;
+    scroll-behavior:auto !important;
+  }
+
+  /* Hard reset of every transform/opacity we introduced */
+  html[data-skin="liquid"] .view,
+  html[data-skin="liquid"] .view.active,
+  html[data-skin="liquid"] :is(.release-card,.album-card,.track-row,.queue-item,.gh-row),
+  html[data-skin="liquid"] :is(.rel-cover-wrap,.album-cover-wrap),
+  html[data-skin="liquid"] .modal-box,
+  html[data-skin="liquid"] #mobile-drawer,
+  html[data-skin="liquid"] .fp-overlay,
+  html[data-skin="liquid"] :is(.rel-menu.rel-menu--open,#_sr-menu),
+  html[data-skin="liquid"] .toast,
+  html[data-skin="liquid"] :is(.btn,.chip,.pill,.toggle,.switch,.rel-tab,.rel-ctl,
+                               .rel-src-btn,.rel-alpha-btn,.rel-act-ico,
+                               .rel-more-btn,.rel-dl-btn,.mobile-tab){
+    animation:none !important;
+    transition:none !important;
+    transform:none !important;
+    opacity:1 !important;
+  }
+
+  html[data-skin="liquid"] :is(.release-card,.album-card,.track-row,.queue-item,.gh-row):hover,
+  html[data-skin="liquid"] :is(.release-card,.album-card,.track-row,.queue-item,.gh-row):active,
+  html[data-skin="liquid"] :is(.btn,.chip,.pill,.toggle,.switch,.rel-tab,.rel-ctl,
+                               .rel-src-btn,.rel-act-ico,.rel-more-btn,.rel-dl-btn):hover,
+  html[data-skin="liquid"] :is(.btn,.chip,.pill,.toggle,.switch,.rel-tab,.rel-ctl,
+                               .rel-src-btn,.rel-act-ico,.rel-more-btn,.rel-dl-btn):active{
+    transform:none !important;
+  }
+
+  /* No shimmer sweep at all */
+  html[data-skin="liquid"] .skeleton::after{
+    display:none !important;
+    animation:none !important;
+    transform:none !important;
+  }
+}
+``

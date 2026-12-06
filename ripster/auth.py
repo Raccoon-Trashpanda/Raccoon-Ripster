@@ -450,7 +450,11 @@ async function go(){
   try {
     const r = await fetch('/api/login', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({password: pw})});
     if(r.ok){ location.href = '/'; }
-    else { const d = await r.json().catch(()=>({})); err.textContent = d.detail || 'Неверный пароль'; }
+    else {
+      const d = await r.json().catch(()=>({}));
+      const det = d.detail;
+      err.textContent = (det && typeof det === 'object') ? (det.msg || det.key || 'Неверный пароль') : (det || 'Неверный пароль');
+    }
   } catch(e){ err.textContent = 'Ошибка сети: '+e.message; }
 }
 </script></body></html>"""

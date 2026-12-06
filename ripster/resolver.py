@@ -55,7 +55,8 @@ def _is_single_track(url: str) -> bool:
     if "jiosaavn.com" in u:
         # у JioSaavn трек живёт в /song/, альбом — /album/, плейлист —
         # /playlist|/featured (в т.ч. /s/playlist/…); обычной грамматики нет
-        return "/song/" in u
+        # /lyrics/<slug>-lyrics/<TOKEN> — страница текста ОДНОЙ песни
+        return "/song/" in u or "/lyrics/" in u
 
     return True   # Unknown service — treat as single track
 
@@ -235,8 +236,25 @@ def _parse_path_service(url: str) -> tuple[str, str]:
     return "", ""
 
 
-# Deezer / Qobuz / Tidal URL shapes are identical here — alias the one parser.
-_parse_deezer = _parse_qobuz = _parse_tidal = _parse_path_service
+# Deezer / Qobuz URL shapes are identical here — alias the one parser.
+_parse_deezer = _parse_qobuz = _parse_path_service
+
+
+def _parse_tidal(url: str) -> tuple[str, str]:
+    """Like ``_parse_path_service`` but also recognises Tidal ``mix`` URLs
+    (``tidal.com/mix/<hex-id>``), so a mix can be expanded to its track list.
+    Deezer/Qobuz have no mixes, hence a Tidal-only parser rather than polluting
+    the shared one. Mix ids are non-numeric, handled by the ``rest[0]`` branch."""
+    parsed = urllib.parse.urlparse(url)
+    parts  = [p for p in parsed.path.split("/") if p]
+    for i, p in enumerate(parts):
+        if p in ("track", "album", "playlist", "mix"):
+            rest = [s.split("?")[0] for s in parts[i + 1:]]
+            if not rest:
+                return p, ""
+            numeric = [s for s in rest if s.isdigit()]
+            return p, (numeric[-1] if numeric else rest[0])
+    return "", ""
 
 
 async def _resolve_deezer(url: str) -> list[dict]:
@@ -264,11 +282,17 @@ async def _deezer_album(album_id: str) -> list[dict]:
         art = ad.get("cover_xl") or ad.get("cover_big") or ""
 
     if r_tracks.status_code != 200:
-        return []
-    d      = r_tracks.json()
-    if "error" in d:
-        return []
-    tracks = d.get("data") or []
+        tracks = []
+    else:
+        d = r_tracks.json()
+        tracks = [] if "error" in d else (d.get("data") or [])
+    if not tracks:
+        from ripster.metadata.deezer import fetch_gw_deezer
+        gw_a = await fetch_gw_deezer("album", album_id)
+        if not gw_a:
+            return []
+        art = art or gw_a.get("cover_xl") or gw_a.get("cover_big") or ""
+        tracks = (gw_a.get("tracks") or {}).get("data") or []
     total  = len(tracks)
     return [
         {
@@ -468,6 +492,8 @@ async def _resolve_tidal(url: str) -> list[dict]:
         try:
             if tp == "album":
                 result = await _tidal_album(id_, country, hdrs)
+            elif tp == "mix":
+                result = await _tidal_mix(id_, country, hdrs)
             else:
                 result = await _tidal_playlist(id_, country, hdrs)
             if result:
@@ -519,6 +545,54 @@ async def _tidal_playlist(playlist_id: str, country: str, headers: dict) -> list
         while True:
             r = await c.get(
                 f"https://api.tidal.com/v1/playlists/{playlist_id}/items",
+                params={"countryCode": country, "limit": limit, "offset": offset},
+                headers=headers,
+            )
+            if r.status_code != 200:
+                break
+            d     = r.json()
+            items = d.get("items") or []
+            if not items:
+                break
+            for item in items:
+                track = item.get("item") or {}
+                if track.get("id"):
+                    tracks_out.append(track)
+            if len(items) < limit:
+                break
+            offset += limit
+
+    n = len(tracks_out)
+    if not n:
+        return []
+    return [
+        {
+            "url":         f"https://tidal.com/browse/track/{t['id']}",
+            "title":       t.get("title", ""),
+            "artist":      _tidal_artist(t),
+            "artwork_url": "",
+            "track_num":   i + 1,
+            "total":       n,
+            "duration":    _secs(t.get("duration")),
+        }
+        for i, t in enumerate(tracks_out) if t.get("id")
+    ]
+
+
+async def _tidal_mix(mix_id: str, country: str, headers: dict) -> list[dict]:
+    """Expand a Tidal mix (``tidal.com/mix/<id>``) into its track list.
+
+    OrpheusDL can't take a mix URL directly (it only does track/album/playlist/
+    artist), so we resolve the mix to per-track Tidal URLs here — the same shape
+    the queue tree already understands for playlists. Endpoint mirrors the
+    playlist one but on ``/v1/mixes/{id}/items``. On any non-200 we return [],
+    which keeps the previous graceful behaviour (no regression)."""
+    tracks_out = []
+    offset, limit = 0, 100
+    async with _HTTP.ashared() as c:
+        while True:
+            r = await c.get(
+                f"https://api.tidal.com/v1/mixes/{mix_id}/items",
                 params={"countryCode": country, "limit": limit, "offset": offset},
                 headers=headers,
             )

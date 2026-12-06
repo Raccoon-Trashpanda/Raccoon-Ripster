@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8"/>
@@ -47,10 +47,13 @@
      и при любом провале DNS/сети (01.08.2026 — ровно это) `Hls` оказывался
      undefined, а BBC молча переставал играть, хотя бэкенд отдавал поток. -->
 <script src="/static/vendor/hls.min.js?v=1520"></script>
-<link rel="preconnect" href="https://fonts.googleapis.com"/>
-<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@400;500&family=DM+Sans:wght@300;400;500;600&family=Inter:wght@300;400;500;600;700&family=Geist:wght@300;400;500;600;700&family=Nunito:wght@300;400;500;600;700&family=Roboto:wght@300;400;500;700&family=Manrope:wght@300;400;500;600;700&family=Atkinson+Hyperlegible:wght@400;700&family=Source+Sans+3:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
-<link rel="stylesheet" href="/static/css/main.css?v=189"/>
-<link rel="stylesheet" href="/static/css/release_card.css?v=2"/>
+<link rel="stylesheet" href="/static/css/main.css?v=209"/>
+<link rel="stylesheet" href="/static/css/release_card.css?v=16"/>
+<link rel="stylesheet" href="/static/css/skin_liquid.css?v=7"/>
+<link rel="stylesheet" href="/static/css/upcoming_sources.css?v=1"/>
+<link rel="stylesheet" href="/static/css/design_switcher.css?v=1"/>
+<link rel="stylesheet" href="/static/css/attention_pill.css?v=1"/>
+<link rel="stylesheet" href="/static/css/shell_v4.css?v=6"/>
 <link rel="stylesheet" href="/static/css/token_lock.css?v=1"/>
 <link rel="stylesheet" href="/static/css/player_dnd.css?v=1"/>
 <link rel="stylesheet" href="/static/panel/host.css?v=2"/>
@@ -108,15 +111,22 @@
       </div>
       <div>
         <div class="tb-name"><span>Raccoon</span> <span style="color:var(--red)">Ripster</span></div>
-        <div class="tb-sub" id="tb-ver">v—</div>
+        <div class="tb-sub" id="tb-ver">v1.8.0</div>
       </div>
     </div>
     <button id="mobile-menu-btn" onclick="toggleMobileDrawer()" data-i18n-title="tb.menu" title="Меню"
       style="background:var(--surface);border:1px solid var(--border);border-radius:8px;width:32px;height:32px;font-size:17px;cursor:pointer;align-items:center;justify-content:center;flex-shrink:0;color:var(--text);padding:0;line-height:1">☰</button>
+    <!-- The font picker lived here and ate ~95px of the corner for a setting
+         nobody changes twice; it stays in Settings, where its twin already was.
+         The theme button moved to the right-hand cluster below. -->
     <!-- Статусные лампы (Wrapper / Public wrapper) и кардиограмма-индикатор
          убраны по решению владельца, 21.09.2026. Спаннер — чтобы правый угол
          (язык + тема) прижался к краю, как это делал margin-left:auto на лампе. -->
     <div style="flex:1;min-width:0"></div>
+    <button id="tb-q-drawer-btn" class="tb-q-btn" onclick="togglePcQueueDrawer()" data-i18n-title="nav.queue" title="Очередь">
+      <span data-i18n="nav.queue">Очередь</span>
+      <span id="tb-q-count" class="tb-q-cnt">0</span>
+    </button>
     <button class="glob-btn" id="lang-switcher" onclick="cycleLang(event)" data-i18n-title="tb.lang_t" title="Следующий язык (клик по точке — выбрать конкретный)">
       <span class="gi">🌐</span><span class="code" id="lang-code">RU</span>
       <span class="dots" id="lang-dots">
@@ -129,12 +139,28 @@
     </button>
     <button id="theme-btn" onclick="toggleTheme()" class="tb-icon-btn"
             data-i18n-title="tb.theme_t" title="Тема оформления">🌙</button>
+    <!-- restart button removed: the in-app restart can't reliably respawn the
+         bundled app (it just exits). Close & reopen Ripster instead. -->
     <button class="tb-restart owner-only" id="tb-restart-btn" onclick="restartServer()" data-i18n-title="tb.restart_t" title="Перезапустить сервер" style="display:none">↺</button>
   </header>
   <div id="restart-overlay" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.7);align-items:center;justify-content:center;flex-direction:column;gap:12px">
     <div style="color:#fff;font-size:18px;font-weight:600" data-i18n="tb.restarting">Перезапуск сервера…</div>
     <div style="color:var(--muted);font-size:13px" data-i18n="tb.reload_auto">Страница обновится автоматически</div>
   </div>
+
+  <!-- Desktop right-side Active Queue Drawer -->
+  <aside id="pc-queue-drawer" class="pc-q-drawer" aria-hidden="true">
+    <div class="pc-qd-head">
+      <span class="pc-qd-title"><span data-i18n="nav.queue">Очередь</span> <span id="pc-qd-cnt" class="pc-qd-cnt">0</span></span>
+      <div class="pc-qd-actions">
+        <button onclick="queueAction('start')" data-i18n-title="q.start" title="Старт">▶</button>
+        <button onclick="queueAction('pause')" data-i18n-title="q.pause" title="Пауза">⏸</button>
+        <button onclick="queueAction('clear')" data-i18n-title="q.clear" title="Очистить">✕</button>
+        <button onclick="togglePcQueueDrawer(false)" data-i18n-title="tb.close" title="Закрыть">›</button>
+      </div>
+    </div>
+    <div id="pc-qd-list" class="pc-qd-list"></div>
+  </aside>
 
   <!-- Details popover removed together with the pulse: the pulse window was
        its only opener. -->
@@ -145,60 +171,122 @@
         под ним (.dlside-foot, его вешает dlorb.js). Наезжать на пункты больше
         нечем (замечание владельца 24.09.2026). -->
    <div class="nav-scroll">
-    <div class="nav-section" data-i18n="nav.s_main">Главное</div>
+    <!-- Сайдбар v007 (бриф 16.11): на виду пять главных пунктов, остальное — в
+         сворачиваемых разделах (nav_groups.js помнит, что раскрыто). Пункты — те же
+         узлы с теми же data-view/id/счётчиками: код, который их ищет, не менялся. -->
+    <div class="nav-pinned">
+    <div class="nav-item" data-view="search" onclick="showView('search',this)">
+      <span class="icon">🔍</span> <span data-i18n="nav.search">Поиск</span>
+    </div>
     <div class="nav-item active" data-view="queue" onclick="showView('queue',this)">
       <span class="icon">⬇</span> <span data-i18n="nav.queue">Очередь</span>
       <span class="nav-badge" id="queue-badge" style="display:none">0</span>
     </div>
-    <div class="nav-item" data-view="search" onclick="showView('search',this)">
-      <span class="icon">🔍</span> <span data-i18n="nav.search">Поиск</span>
+    <div class="nav-item owner-only" data-view="library" onclick="showView('library',this)">
+      <span class="icon" style="color:#c084a0">🎵</span> <span data-i18n="nav.library">Библиотека</span>
+      <span class="nav-badge" id="lib-badge" style="display:none;background:rgba(192,132,160,.2);color:#c084a0">0</span>
     </div>
-    <!-- Панель — не вью, а оверлей поверх любого экрана: кнопка в баре плеера
-         живёт только во время игры, этот вход доступен всегда (трекер #37). -->
-    <div class="nav-item" id="nav-panel-btn" onclick="rpPanelToggle()" data-i18n-title="panel.btn_hint">
-      <span class="icon">⧉</span> <span data-i18n="nav.panel">Панель</span>
-    </div>
-    <div class="nav-item" data-view="history" onclick="showView('history',this);loadHistory()">
+    <div class="nav-item owner-only" data-view="history" onclick="showView('history',this)">
       <span class="icon">◷</span> <span data-i18n="nav.history">История</span>
     </div>
-    <div class="nav-item" data-view="stations" onclick="showView('stations',this);stationsInit()">
-      <span class="icon" style="color:#7aa2ff">&#9673;</span> <span data-i18n="nav.stations">Станции</span>
-    </div>
-    <div class="nav-item" data-view="digs" onclick="showView('digs',this);digsInit()">
-      <span class="icon" style="color:#c084a0">&#9935;</span> <span data-i18n="nav.digs">&#1056;&#1072;&#1089;&#1082;&#1086;&#1087;&#1082;&#1080;</span>
-    </div>
-    <div class="nav-item owner-only" data-view="watchlist" onclick="showView('watchlist',this);loadWatchlist()">
-      <span class="icon">★</span> <span data-i18n="nav.watchlist">Watchlist</span>
-    </div>
-    <div class="nav-item owner-only" data-view="releases" onclick="showView('releases',this)">
+    <div class="nav-item" data-view="releases" onclick="showView('releases',this)">
       <span class="icon" style="color:#1db954">♻</span> <span data-i18n="nav.releases">Релизы</span>
       <span class="nav-badge" id="releases-badge" style="display:none;background:#1db954;color:#fff">0</span>
     </div>
-
-    <div class="nav-item" data-view="bbc" onclick="showView('bbc',this);bbcInit()">
-      <span class="icon" style="color:#e4003b">📻</span> BBC Sounds
     </div>
-    <div class="nav-item" data-view="soundcloud" onclick="showView('soundcloud',this);scInit()">
-      <span class="icon" style="color:#ff5500">☁</span> SoundCloud
-    </div>
-    <div class="nav-item" data-view="coder" onclick="showView('coder',this);coderInit()">
+    <div class="nav-grp" data-grp="tools">
+     <div class="nav-grp-headrow">
+      <button type="button" class="nav-grp-head" aria-expanded="false" aria-controls="nav-grp-tools"><span class="nav-grp-name" data-i18n="nav.g_tools">Инструменты</span><span class="nav-grp-dot" aria-hidden="true"></span><svg class="nav-grp-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+     </div>
+     <div class="nav-grp-body" id="nav-grp-tools"><div class="nav-grp-inner">
+    <div class="nav-item owner-only" data-view="coder" onclick="showView('coder',this)">
       <span class="icon" style="color:#c9a0ff">🎛</span> Ripster Coder
     </div>
-    <div class="nav-item" data-view="spectrogram" onclick="showView('spectrogram',this)">
+    <div class="nav-item owner-only" data-view="tagger" onclick="showView('tagger',this)">
+      <span class="icon" style="color:#5ec8e0">🏷</span> <span data-i18n="nav.tagger">Теггер</span>
+    </div>
+    <div class="nav-item owner-only" data-view="spectrogram" onclick="showView('spectrogram',this)">
       <span class="icon" style="color:#af52de">📊</span> <span data-i18n="nav.spectrum">Спектр</span>
     </div>
-    <div class="nav-section" data-i18n="nav.s_config">Настройки</div>
-    <div class="nav-item" data-view="settings" onclick="showView('settings',this)">
-      <span class="icon">⚙️</span> <span data-i18n="nav.settings">Настройки</span>
+    <div class="nav-item" data-view="stations" onclick="showView('stations',this)">
+      <span class="icon" style="color:#7aa2ff">&#9673;</span> <span data-i18n="nav.stations">Станции</span>
     </div>
-    <div class="nav-section owner-only" data-i18n="nav.s_debug">Отладка</div>
-    <div class="nav-item owner-only" data-view="setup" onclick="showView('setup',this)">
-      <span class="icon">🔧</span> Setup
-      <span class="nav-badge" id="setup-badge" style="display:none">!</span>
+    <div class="nav-item" data-view="digs" onclick="showView('digs',this)">
+      <span class="icon" style="color:#c084a0">&#9670;</span> <span data-i18n="nav.digs">&#1056;&#1072;&#1089;&#1082;&#1086;&#1087;&#1082;&#1080;</span>
+    </div>
+    <div class="nav-item" id="nav-panel-btn" onclick="rpPanelToggle()" data-i18n-title="panel.btn_hint">
+      <span class="icon">⧉</span> <span data-i18n="nav.panel">Панель</span>
+    </div>
+     </div></div>
+    </div>
+    <div class="nav-grp" data-grp="discover">
+     <div class="nav-grp-headrow">
+      <button type="button" class="nav-grp-head" aria-expanded="false" aria-controls="nav-grp-discover"><span class="nav-grp-name" data-i18n="nav.g_discover">Открытия</span><span class="nav-grp-dot" aria-hidden="true"></span><svg class="nav-grp-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+     </div>
+     <div class="nav-grp-body" id="nav-grp-discover"><div class="nav-grp-inner">
+    <div class="nav-item" data-view="pulse" onclick="showView('pulse',this)">
+      <span class="icon">◎</span> <span data-i18n="nav.pulse">Пульт</span>
+    </div>
+    <div class="nav-item" data-view="watchlist" onclick="showView('watchlist',this)">
+      <span class="icon">★</span> <span data-i18n="nav.watchlist">Watchlist</span>
+    </div>
+    <div class="nav-item owner-only" data-view="upcoming" onclick="showView('upcoming',this)">
+      <span class="icon" style="color:#EF9F27">📅</span> <span data-i18n="nav.upcoming">Грядущие</span>
+      <span class="nav-badge" id="upcoming-badge" style="display:none;background:#EF9F27;color:#fff">0</span>
+    </div>
+    <div class="nav-item" data-view="bbc" onclick="showView('bbc',this)">
+      <span class="icon" style="color:#e4003b">📻</span> BBC Sounds
+    </div>
+    <div class="nav-item" data-view="soundcloud" onclick="showView('soundcloud',this)">
+      <span class="icon" style="color:#ff5500">☁</span> SoundCloud
+    </div>
+     </div></div>
+    </div>
+    <!-- Guest: My Tokens panel -->
+    <div class="nav-grp guest-only" data-grp="guest">
+     <div class="nav-grp-headrow">
+      <button type="button" class="nav-grp-head" aria-expanded="false" aria-controls="nav-grp-guest"><span class="nav-grp-name" data-i18n="nav.s_guest">Мои токены</span><span class="nav-grp-dot" aria-hidden="true"></span><svg class="nav-grp-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+     </div>
+     <div class="nav-grp-body" id="nav-grp-guest"><div class="nav-grp-inner">
+    <div class="nav-item guest-only" data-view="guest-tokens" onclick="showView('guest-tokens',this)" style="display:none">
+      <span class="icon">🔑</span> <span data-i18n="nav.my_tokens">Мои токены</span>
+    </div>
+    <div class="nav-item guest-only" data-view="guest-prefs" onclick="showView('guest-prefs',this)" style="display:none">
+      <span class="icon">⚙</span> <span data-i18n="nav.guest_prefs">Мои настройки</span>
+    </div>
+     </div></div>
+    </div>
+    <div class="nav-grow" aria-hidden="true"></div>
+    <div class="nav-grp owner-only nav-grp--sys" data-grp="system">
+     <div class="nav-grp-headrow">
+      <button type="button" class="nav-grp-head" aria-expanded="false" aria-controls="nav-grp-system"><span class="nav-grp-name" data-i18n="nav.g_system">Система</span><span class="nav-grp-dot" aria-hidden="true"></span><svg class="nav-grp-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button>
+      <div class="nav-item nav-gear owner-only" data-view="settings" onclick="showView('settings',this)" role="button" tabindex="0" data-i18n-title="nav.settings" title="Настройки">
+        <span class="icon">⚙️</span> <span class="nav-gear-txt" data-i18n="nav.settings">Настройки</span>
+      </div>
+     </div>
+     <div class="nav-grp-body" id="nav-grp-system"><div class="nav-grp-inner">
+    <div class="nav-item owner-only" data-view="stats" onclick="showView('stats',this)">
+      <span class="icon" style="color:#3ecfaa">📈</span> <span data-i18n="nav.stats">Статистика</span>
+    </div>
+    <div class="nav-item owner-only" data-view="telemetry" onclick="showView('telemetry',this)">
+      <span class="icon" style="color:#7aa2ff">🛰️</span> <span data-i18n="nav.telemetry">Диагностика тестеров</span>
     </div>
     <div class="nav-item owner-only" data-view="console" onclick="showView('console',this)">
       <span class="icon">🖥</span> Console
       <span class="nav-badge" id="log-badge" style="display:none">!</span>
+    </div>
+    <div class="nav-item owner-only" data-view="setup" onclick="showView('setup',this)">
+      <span class="icon">🔧</span> Setup
+      <span class="nav-badge" id="setup-badge" style="display:none">!</span>
+    </div>
+    <div class="nav-item owner-only" data-view="admin" onclick="showView('admin',this)">
+      <span class="icon">⚙️</span> Admin
+      <span class="nav-badge" id="admin-badge" style="display:none">!</span>
+    </div>
+    <div class="nav-item owner-only" data-view="bot" onclick="showView('bot',this)">
+      <span class="icon">🦝</span> <span data-i18n="nav.bot">Бот</span>
+    </div>
+     </div></div>
     </div>
    </div><!-- /.nav-scroll -->
   </nav>
@@ -216,7 +304,11 @@
     </section>
 
     <!-- ══ RELEASES VIEW ══ -->
-    <section class="view owner-only" id="view-releases">
+    <section class="view" id="view-releases">
+    </section>
+
+    <!-- ══ UPCOMING VIEW ══ -->
+    <section class="view owner-only" id="view-upcoming" style="overflow:auto">
     </section>
 
     <!-- ══ BBC SOUNDS VIEW ══ -->
@@ -227,20 +319,19 @@
     <section class="view" id="view-bbc" style="overflow:auto">
     </section>
 
+    <!-- ══ LIBRARY VIEW ══ -->
+    <section class="view owner-only" id="view-library" style="overflow:auto">
+    </section>
+
     <!-- ══ RIPSTER CODER VIEW ══ -->
     <section class="view owner-only" id="view-coder" style="overflow:auto">
     </section>
 
-    <!-- ══ SPECTROGRAM VIEW ══ -->
-    <section class="view" id="view-spectrogram" style="overflow:auto">
+    <!-- ══ TAGGER VIEW ══ -->
+    <section class="view owner-only" id="view-tagger" style="overflow:auto">
     </section>
 
-    <!-- ══ SEARCH VIEW ══ -->
-    <section class="view" id="view-search">
-    </section>
-
-    <!-- ══ HISTORY VIEW ══ -->
-    <!-- ══ HISTORY VIEW ══ -->
+    <!-- ══ STATS VIEW ══ -->
     <section class="view" id="view-digs" style="overflow:auto"></section>
     <!-- ══ STATIONS VIEW ══ -->
     <section class="view" id="view-stations" style="overflow-x:hidden;overflow-y:auto">
@@ -253,15 +344,56 @@
       <div class="st-knobs" id="st-knobs"></div>
       <div id="st-body"></div>
     </section>
+    <section class="view owner-only" id="view-stats" style="overflow:auto">
+    </section>
+
+    <!-- ══ TELEMETRY VIEW ══ -->
+    <section class="view owner-only" id="view-telemetry" style="overflow:auto">
+    </section>
+
+    <!-- ══ SPECTROGRAM VIEW ══ -->
+    <section class="view" id="view-spectrogram" style="overflow:auto">
+    </section>
+
+    <!-- ══ SEARCH VIEW ══ -->
+    <section class="view" id="view-search">
+    </section>
+
+    <!-- ══ HISTORY VIEW ══ -->
+    <!-- ══ HISTORY VIEW ══ -->
     <section class="view" id="view-history">
     </section>
 
     <!-- ══ WATCHLIST VIEW ══ -->
-    <section class="view owner-only" id="view-watchlist">
+    <section class="view" id="view-watchlist">
     </section>
 
     <!-- ══ CONSOLE VIEW — uses a dedicated grid layout so height cannot collapse ══ -->
     <section class="view view--console" id="view-console">
+    </section>
+
+    <!-- ══ ADMIN CONSOLE — owner-only system diagnostics, separate from download log ══ -->
+    <section class="view owner-only view--console" id="view-admin">
+    </section>
+
+    <!-- ══ TELEGRAM BOT — users + their downloads ══ -->
+    <section class="view owner-only" id="view-bot" style="overflow:auto">
+    </section>
+
+    <!-- ══ PULSE — dashboard from /api/attention (shared across designs) ══ -->
+    <section class="view" id="view-pulse">
+    </section>
+
+    <!-- ══ SYSTEM — sub-tabs for setup/console/admin/bot/telemetry ══ -->
+    <section class="view" id="view-system">
+    </section>
+
+    <!-- ── GUEST TOKENS VIEW ── -->
+    <section class="view" id="view-guest-tokens">
+    </section>
+
+    <!-- ── GUEST: My settings (local-only, never touches main config) ── -->
+    <section class="view guest-only" id="view-guest-prefs" style="overflow:auto;display:none">
     </section>
 
     <!-- ── SETUP VIEW ── -->
@@ -493,6 +625,10 @@
         <svg class="fp-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.2 16.5a8 8 0 1 1 15.6 0"/><path d="M12 13.6 16 8.8"/><circle cx="12" cy="14.2" r="1.4"/></svg>
         <span id="fp-speed-val">1×</span>
       </button>
+      <button id="fp-dl-btn" class="fp-pill" onclick="fpDownloadCurrent()" data-i18n-title="fp.download_title" title="Скачать релиз">
+        <svg class="fp-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.8v11.2M8.2 11.4 12 15.2l3.8-3.8"/><path d="M5 17.5v1.5A1.5 1.5 0 0 0 6.5 20.5h11a1.5 1.5 0 0 0 1.5-1.5v-1.5"/></svg>
+        <span data-i18n="fp.download">Скачать</span>
+      </button>
       <button class="fp-pill" onclick="fpShare()" data-i18n-title="fp.share_title" title="Поделиться ссылкой">
         <svg class="fp-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14.5V3.8M8.2 7.4 12 3.6l3.8 3.8"/><path d="M8 10.5H6.5A1.5 1.5 0 0 0 5 12v6.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V12a1.5 1.5 0 0 0-1.5-1.5H16"/></svg>
         <span data-i18n="fp.link">Ссылка</span>
@@ -504,6 +640,7 @@
       <div class="fp-lyr-head">
         <button onclick="fpToggleLyrics()" class="fp-icon-btn fp-lyr-close" data-i18n-title="fpx.lyr_close" title="Скрыть текст" data-i18n-aria="fpx.lyr_close" aria-label="Скрыть текст"><svg class="fp-gl" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 5.5 6-5.5"/></svg></button>
         <div id="fp-lyrics-status" data-i18n="ui.loading">Загрузка…</div>
+        <button id="fp-lyr-tr-btn" class="fp-lyr-tr-btn" onclick="fpToggleLyricsTranslate()" data-i18n="fp.translate">Перевод</button>
       </div>
       <div id="fp-lyrics-body"></div>
     </div>
@@ -525,70 +662,84 @@
   <button type="button" onclick="closeLightbox()" style="position:absolute;top:16px;right:16px;width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.1);color:#fff;border:none;cursor:pointer;font-size:16px;backdrop-filter:blur(4px)">✕</button>
 </div>
 
-<script src="/static/js/i18n.js?v=10271"></script>
+<script src="/static/js/i18n.js?v=10338"></script>
 <script src="/static/js/boot_splash.js?v=2"></script>
-<script src="/static/js/views.js?v=10125"></script>
-<script src="/static/js/source_mode_ui.js?v=1"></script>
+<script src="/static/js/views.js?v=10150"></script>
 <script src="/static/js/scrolltop.js?v=1"></script>
 <script src="/static/js/cover_tint.js?v=6"></script>
-<script src="/static/js/dlorb.js?v=8"></script>
+<script src="/static/js/dlorb.js?v=9"></script>
 <script src="/static/js/artist_follow.js?v=2"></script>
 <script src="/static/js/render_perf.js?v=2"></script>
+<script src="/static/js/nav_groups.js?v=1"></script>
+<script src="/static/js/rp_motion.js?v=1"></script>
+<script src="/static/js/rp_feel.js?v=1"></script>
+<script src="/static/js/design_registry.js?v=2"></script>
+<script src="/static/js/design_classic.js?v=4"></script>
+<script src="/static/js/attention_pill.js?v=3"></script>
+<script src="/static/js/shell_v4.js?v=9"></script>
+<script src="/static/js/design_aurora.js?v=7"></script>
+<script src="/static/js/design_eco.js?v=13"></script>
 <script src="/static/js/nudges.js?v=4"></script>
-<script src="/static/js/app.js?v=10163"></script>
+<script src="/static/js/app.js?v=10189"></script>
 <script src="/static/js/telemetry_consent.js?v=1"></script>
-<script src="/static/js/wrapper.js?v=11"></script>
-<script src="/static/js/coder.js?v=12"></script>
-<script src="/static/js/queue_tree.js?v=4"></script>
-<script src="/static/js/guest.js?v=3"></script>
-<script src="/static/js/setup_ui.js?v=12"></script>
-<script src="/static/js/selfupdate_ui.js?v=9"></script>
-<!-- search.js was merged into cookies_ui.js locally but stayed behind in the
-     mirror. Both declare `let _srchItems`, so with search.js loaded first the
-     browser threw "Identifier '_srchItems' has already been declared" on
-     cookies_ui.js and SKIPPED THAT WHOLE FILE — taking checkCookies and the
-     search/album/artist rendering with it, on
-     every public install. Reported by a user 30.07.2026 (a WS message handler
-     crashed with "checkAMDStatus is not defined" on every page load — that
-     function and its AMD mates were removed 25.09.2026 with the dead `amd`
-     engine). Every
-     function search.js defined already exists in cookies_ui.js — it was pure
-     dead weight. Do not re-add it. -->
+<script src="/static/js/guest_admin.js?v=8"></script>
+<script src="/static/js/remote_ui.js?v=4"></script>
+<script src="/static/js/wrapper.js?v=8"></script>
+<script src="/static/js/queue_exit.js?v=1"></script>
+<script src="/static/js/service_colors_ui.js?v=44"></script>
+<script src="/static/js/coder.js?v=14"></script>
+<script src="/static/js/queue_tree.js?v=5"></script>
+<script src="/static/js/deps_ui.js?v=6"></script>
+<script src="/static/js/tokens_ui.js?v=1"></script>
+<script src="/static/js/config_yaml_ui.js?v=1"></script>
 <script src="/static/js/console_ui.js?v=8"></script>
-<script src="/static/js/stats_ui.js?v=5"></script>
-<script src="/static/js/orpheus_ui.js?v=10"></script>
-<script src="/static/js/service_login.js?v=6"></script>
-<script src="/static/js/sc_tab.js?v=63"></script>
-<script src="/static/js/release_card.js?v=2"></script>
-<script src="/static/js/namesake_feedback.js?v=2"></script>
-<script src="/static/js/stations.js?v=12"></script>
-<script src="/static/js/cookies_ui.js?v=34"></script>
+<script src="/static/js/setup_ui.js?v=12"></script>
+<script src="/static/js/selfupdate_ui.js?v=8"></script>
+<script src="/static/js/cookies_ui.js?v=39"></script>
 <script src="/static/js/lightbox.js?v=37"></script>
-<script src="/static/js/urlbar_detect.js?v=30"></script>
+<script src="/static/js/queue_tidy_ui.js?v=3"></script>
+<script src="/static/js/urlbar_detect.js?v=32"></script>
+<script src="/static/js/svc_toggle.js?v=1"></script>
+<script src="/static/js/flex_modes.js?v=1"></script>
+<script src="/static/js/source_mode_ui.js?v=3"></script>
 <script src="/static/js/qr_min.js?v=1"></script>
-<script src="/static/js/auth_ui.js?v=46"></script>
+<script src="/static/js/auth_ui.js?v=48"></script>
 <script src="/static/js/token_lock.js?v=1"></script>
-<script src="/static/js/digs.js?v=23"></script>
-<script src="/static/js/player_lib.js?v=60"></script>
-<script src="/static/js/remote_ui.js?v=5"></script>
-<script src="/static/js/service_colors_ui.js?v=29"></script>
-<script src="/static/js/deps_ui.js?v=7"></script>
-<script src="/static/js/tokens_ui.js?v=2"></script>
-<script src="/static/js/config_yaml_ui.js?v=2"></script>
+<script src="/static/js/digs.js?v=22"></script>
+<script src="/static/js/stats_ui.js?v=5"></script>
+<script src="/static/js/orpheus_ui.js?v=9"></script>
+<script src="/static/js/service_login.js?v=6"></script>
+<script src="/static/js/sc_tab.js?v=71"></script>
+<script src="/static/js/release_card.js?v=9"></script>
+<script src="/static/js/upcoming.js?v=7"></script>
+<script src="/static/js/upcoming_sources.js?v=1"></script>
+<script src="/static/js/namesake_feedback.js?v=3"></script>
+<script src="/static/js/stations.js?v=13"></script>
+<script src="/static/js/player_lib.js?v=61"></script>
+<script src="/static/js/qobuz_direct.js?v=7"></script>
+<script src="/static/js/deezer_direct.js?v=4"></script>
+<script src="/static/js/telemetry_ui.js?v=7"></script>
 <script src="/static/js/player_wave.js?v=1"></script>
-<script src="/static/js/player.js?v=10088"></script>
+<script src="/static/js/player.js?v=10099"></script>
+<script src="/static/js/scrobble_hook.js?v=2"></script>
 <script src="/static/js/digs_radio.js?v=4"></script>
 <script src="/static/js/digs_tour.js?v=4"></script>
 <script src="/static/js/player_queue.js?v=21"></script>
 <script src="/static/js/player_dnd.js?v=4"></script>
-<script src="/static/js/player_fps.js?v=13"></script>
+<script src="/static/js/player_fps.js?v=12"></script>
 <script src="/static/js/bbc.js?v=10021"></script>
-<script src="/static/js/sc.js?v=10026"></script>
-<script src="/static/js/fx_ui.js?v=9"></script>
+<script src="/static/js/sc.js?v=10024"></script>
+<script src="/static/js/emulator_ui.js?v=5"></script>
+<script src="/static/js/emulator_host.js?v=3"></script>
+<script src="/static/js/admin.js?v=10070"></script>
+<script src="/static/js/flex_ui.js?v=1"></script>
+<script src="/static/js/guest_audit.js?v=3"></script>
+<script src="/static/js/fx_ui.js?v=8"></script>
 <script src="/static/js/panel_host.js?v=12"></script>
-<script src="/static/js/player_bar_layout.js?v=7"></script>
-<script src="/static/js/voice_orb.js?v=8"></script>
-<script src="/static/js/voice_ui.js?v=15"></script>
+<script src="/static/js/player_bar_layout.js?v=6"></script>
+<script src="/static/js/voice_orb.js?v=7"></script>
+<script src="/static/js/voice_ui.js?v=13"></script>
+<script src="/static/js/apple_web.js?v=4"></script>
 
 <!-- Mobile sidebar drawer overlay -->
 <div id="drawer-overlay" class="drawer-overlay" onclick="closeMobileDrawer()"></div>
@@ -604,7 +755,7 @@
     <span class="mt-icon"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></span><span data-i18n="nav.search">Поиск</span>
   </button>
   <button class="mobile-tab" id="mt-history"
-    onclick="showView('history',document.querySelector('[data-view=history]'));loadHistory();setMobileTab(this)">
+    onclick="showView('history',document.querySelector('[data-view=history]'));setMobileTab(this)">
     <span class="mt-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span><span data-i18n="nav.history">История</span>
   </button>
   <button class="mobile-tab" onclick="toggleMobileDrawer()">
@@ -612,5 +763,47 @@
   </button>
 </nav>
 
+<!-- ── Mobile guest input bar ─────────────────────────────── -->
+<div id="mobile-guest-bar" style="position:fixed;bottom:56px;left:0;right:0;
+  padding:8px 12px calc(env(safe-area-inset-bottom,0px) + 8px);
+  background:var(--surface);border-top:1px solid var(--border);
+  gap:8px;z-index:10050;align-items:center;
+  backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)">
+  <input id="mg-url" type="url" inputmode="url"
+    placeholder="Вставь ссылку Apple / Deezer / Qobuz…"
+    data-i18n-ph="q.url_ph_guest"
+    onkeydown="if(event.key==='Enter')mobileGuestSubmit()"
+    style="flex:1;min-width:0;background:var(--bg);border:1.5px solid var(--border2);
+      border-radius:14px;padding:11px 14px;font-size:15px;color:var(--text);
+      font-family:var(--font);outline:none" />
+  <button id="mg-btn" onclick="mobileGuestSubmit()"
+    style="flex-shrink:0;padding:11px 20px;background:var(--red);color:#fff;
+      border:none;border-radius:14px;font-size:20px;font-weight:700;cursor:pointer;
+      line-height:1;transition:opacity .15s">⬇</button>
+</div>
+
+<!-- ── Mobile guest tab bar ───────────────────────────────── -->
+<nav class="mobile-tabbar" id="mobile-guest-tabbar" role="navigation" aria-label="Гостевая навигация" data-i18n-aria="nav.aria_guest">
+  <button class="mobile-tab active" id="mgt-queue"
+    onclick="showView('queue',document.querySelector('[data-view=queue]'));setMobileGuestTab(this)">
+    <span class="mt-icon">⬇</span><span data-i18n="nav.queue">Очередь</span>
+  </button>
+  <button class="mobile-tab" id="mgt-search"
+    onclick="showView('search',document.querySelector('[data-view=search]'));setMobileGuestTab(this)">
+    <span class="mt-icon">🔍</span><span data-i18n="nav.search">Поиск</span>
+  </button>
+  <button class="mobile-tab" id="mgt-bbc"
+    onclick="showView('bbc',document.querySelector('[data-view=bbc]'));setMobileGuestTab(this)">
+    <span class="mt-icon">📻</span><span data-i18n="svc.bbc">BBC</span>
+  </button>
+  <button class="mobile-tab" id="mgt-soundcloud"
+    onclick="showView('soundcloud',document.querySelector('[data-view=soundcloud]'));setMobileGuestTab(this)">
+    <span class="mt-icon" style="color:#ff5500">☁</span>SoundCloud
+  </button>
+  <button class="mobile-tab" id="mgt-tokens"
+    onclick="showView('guest-tokens',document.querySelector('[data-view=guest-tokens]'));setMobileGuestTab(this)">
+    <span class="mt-icon">🔑</span><span data-i18n="nav.my_tokens">Токены</span>
+  </button>
+</nav>
 </body>
 </html>

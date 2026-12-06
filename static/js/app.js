@@ -183,8 +183,12 @@ async function restartServer() {
 
 // Deferred restart: apply staged changes the moment guests stop downloading, so
 // nobody is cut off mid-download. Restarts immediately if guests are already idle.
+let _restartWhenIdlePending = false;
 async function restartAppWhenIdle() {
+  if (_restartWhenIdlePending) return;
+  _restartWhenIdlePending = true;
   const r = await api('POST', '/api/admin/restart-when-idle', {});
+  _restartWhenIdlePending = false;
   if (!r || !r.ok) { toast(t('t.error'), 'var(--red)'); return; }
   if (r.restarting) { toast(t('t.guests_idle'), 'var(--green)'); return; }
   if (r.pending) {
@@ -195,9 +199,10 @@ async function restartAppWhenIdle() {
 }
 
 // ── WEBSOCKET ─────────────────────────────────────────────────
-// Reconnect with exponential backoff + jitter: a fixed 2 s meant every client hit the
-// server at the same moment after a restart or a dropped tunnel. Base grows 2 s -> 60 s,
-// jitter +-50%, a successful open resets the counter.
+// Переподключение: экспонента с разбросом. Фиксированные 2 с означали, что после обрыва
+// туннеля или перезапуска сервера ВСЕ клиенты (при тысячах гостей) ломятся одновременно и
+// добивают поднявшийся сервер. База растёт 2 с → 60 с, разброс ±50%, успешное открытие
+// сбрасывает счётчик (docs/GUEST_CABINET_PLAN, B6).
 let _wsRetry = 0;
 function _wsRetryDelayMs() {
   const base = Math.min(2000 * Math.pow(1.7, _wsRetry), 60000);
@@ -377,6 +382,7 @@ function handleMessage(msg) {
         }
         // Do NOT overwrite meta.trackCount — it comes from the API fetch.
         updateQueueItem(task);
+        try { if (typeof guestQueueProgress === 'function') guestQueueProgress(task); } catch {}
       }
       updateTransport();
       updateGuestDownloadBars();   // move per-guest bars live (cheap, visibility-guarded)
@@ -469,11 +475,31 @@ function handleMessage(msg) {
       break;
     }
     case 'watchlist_new_release': {
-      // Заголовок и имя приходят из сервиса (на SoundCloud их задаёт любой
-      // загрузивший): toast() кладёт их ТЕКСТОМ, экранировать здесь не нужно —
-      // второе экранирование показало бы «&amp;» вместо «&» (аудит 2026-11, S2-F22).
-      const txt = ti('t.new_release',{r:msg.release || '',a:msg.artist || ''});
-      toast(txt, 'var(--green)');
+      // Антифлуд: при массовом приходе новых релизов не заваливаем экран стеком из 20 тостов.
+      const now = Date.now();
+      if (!window._wlToastBatch) window._wlToastBatch = { at: 0, count: 0 };
+      if (now - window._wlToastBatch.at > 5000) {
+        window._wlToastBatch = { at: now, count: 1 };
+        const txt = ti('t.new_release',{r:msg.release || '',a:msg.artist || ''});
+        toast(txt, 'var(--green)');
+      } else {
+        window._wlToastBatch.count += 1;
+        if (window._wlToastBatch.count === 2) {
+          const txt = ti('t.new_release',{r:msg.release || '',a:msg.artist || ''});
+          toast(txt, 'var(--green)');
+        } else {
+          const existing = document.querySelector('#notif-stack .notif[data-wl-sum="1"]');
+          const sumTxt = `🟢 +${window._wlToastBatch.count} новых релизов в вишлисте`;
+          if (existing) {
+            const m = existing.querySelector('.notif-msg');
+            if (m) m.textContent = sumTxt;
+          } else {
+            toast(sumTxt, 'var(--green)');
+            const last = document.querySelector('#notif-stack .notif:last-child');
+            if (last) last.setAttribute('data-wl-sum', '1');
+          }
+        }
+      }
       // Refresh watchlist if open
       if(document.getElementById('view-watchlist')?.style.display !== 'none') loadWatchlist();
       break;
@@ -660,6 +686,9 @@ function handleMessage(msg) {
       toast(t('t.wrapper_up'),'var(--green)');
       checkWrapperStatus();
       break;
+    case 'cov_pick':      // обложка, выбранная на сайте COV («🔎 Обложка получше» в теггере)
+      if (typeof taggerCovPicked === 'function') taggerCovPicked(msg);
+      break;
     case 'orpheus_authed': {
       loadOrpheusStatus();
       const authUser = msg.username ? ` (${msg.username})` : '';
@@ -719,7 +748,14 @@ var API_TIMEOUT_MS = 90000;
 // (ripster/tunnel_early.py: у serveo предел ~10.8 с на весь ответ). Повтор
 // через пару секунд забирает готовый результат из кэша сервера — делаем его
 // здесь, ЦЕНТРАЛЬНО, чтобы ни одно место не показало «ошибку», которой нет.
+// Владельческая диагностика: гостю закрыта (403), а фоновые опросы оболочки
+// дёргали её у КАЖДОГО гостя на каждом экране — 9 ошибок в консоли (обход 22.11).
+// У гостя не спрашиваем вовсе: null — как «нет данных», вызывающие так и читают.
+const _GUEST_SKIP_API = new Set(['/api/attention', '/api/beatport/status', '/api/jiosaavn/status',
+  '/api/orpheus/status', '/api/premium/state', '/api/selfcheck', '/api/soundcloud/status',
+  '/api/spotify/status', '/api/tools', '/api/widevine/status']);
 async function api(method, path, body, timeoutMs) {
+  if ((typeof _isGuest === 'function' && _isGuest()) && _GUEST_SKIP_API.has(String(path).split('?')[0])) return null;
   let data = await _apiOnce(method, path, body, timeoutMs);
   for (let i = 0; i < 4 && method === 'GET' && data && data.pending; i++) {
     await new Promise(res => setTimeout(res, 2500));
@@ -958,7 +994,7 @@ var VIEW_INIT = {
   admin: function() { if (typeof adminInit === 'function') adminInit(); },
   bot: function() { if (typeof botInit === 'function') botInit(); },
   pulse: function() { if (window.RpShell) RpShell.renderPulse(); },
-  'guest-tokens': function() { loadGuestSvcStatus(); },
+  'guest-tokens': function() { loadGuestSvcStatus(); if (typeof loadGuestTokens === 'function') loadGuestTokens(); },
   'guest-prefs': function() { if (typeof renderGuestPrefs === 'function') renderGuestPrefs(); },
   settings: function() {
     loadTokensToUI();
@@ -985,6 +1021,7 @@ function showView(name, el) {
   var viewEl = document.getElementById('view-' + name);
   if (viewEl) viewEl.classList.add('active');
   if (el) el.classList.add('active');
+  try { sessionStorage.setItem('rp-last-view', name); } catch (_) {}
   try { window.DLOrb && DLOrb.sync(); } catch (_) {}
   // Единый путь инициализации — вместо копий в каждом меню.
   if (VIEW_INIT[name]) { try { VIEW_INIT[name](); } catch (_) {} }
@@ -1386,11 +1423,15 @@ function applyConfig() {
   // (ключ ui-skin) и возвращается сюда на каждом init, поэтому применяется
   // здесь: иначе после любого реконнекта вкладки вид откатывался бы к классике.
   try { setSkin(getSkin(), false); } catch (_) {}
-  // Макет с сервера: RpDesigns.init() читает его ДО прихода конфига — на новом
-  // устройстве выбранный макет не применялся (22.11). Одна перезагрузка на макет.
+  try { setFpStyle(getFpStyle(), false); } catch (_) {}
+  // Макет с сервера. RpDesigns.init() читает его ДО прихода конфига, поэтому на
+  // новом устройстве владельца выбранный Eco/Aurora не применялся никогда — только
+  // localStorage этого браузера (обход 22.11). Применяется перезагрузкой, как при
+  // выборе плитки; не больше одной на макет за сессию вкладки (защита от цикла).
   try {
     const d = c['ui-design'];
-    if (d && d !== document.documentElement.dataset.design
+    const isG = typeof _isGuest === 'function' && _isGuest();
+    if (!isG && d && d !== document.documentElement.dataset.design
         && window.RpDesigns && (!RpDesigns.getSpec || RpDesigns.getSpec(d))) {
       localStorage.setItem('amd-design', d);
       if (sessionStorage.getItem('gp-design-applied') !== d) {
@@ -1414,6 +1455,11 @@ function applyConfig() {
     if(_adv) _adv.textContent = (_ad === 0 ? t('gp.off') : _ad + ' ' + t('gp.min')); }
   setVal('s-amd-wm-key', c['amd-wm-api-key']||'');
   setVal('s-amd-instance', c['amd-instance-url']||'');
+  setChk('s-sn-active', !!c['service-notice-active']);
+  setVal('s-sn-text', c['service-notice-text']||'');
+  setVal('s-sn-btn', c['service-notice-btn']||'');
+  setVal('s-sn-url', c['service-notice-url']||'');
+  try{ if(typeof renderServiceNotice==='function') renderServiceNotice(); }catch(e){}
   setChk('s-apple-parallel', c['apple-parallel-tracks']);
   setVal('s-transcode-format', c['transcode-format'] || (c['transcode-flac'] ? 'flac' : c['transcode-mp3'] ? 'mp3' : ''));
   setChk('s-transcode-keep', c['transcode-keep-original']);
@@ -1510,6 +1556,9 @@ const GUEST_WRITABLE_PREFIXES = [
   'releases-',        // their release radar filter prefs
   'language',         // UI language
   'ui-skin',          // interface skin — their own look, their own browser
+  'ui-design',        // макет (Classic/Aurora/Eco) — в профиле на сервере (Фаза 4)
+  'ui-theme',         // тема (тёмная/светлая/…) — раньше только localStorage
+  'ui-font',          // шрифт — раньше только localStorage
   'service-colors',   // their per-service color overrides
   '_last_svc',        // last service picked in Search — own pick, own browser, not the owner's default
 ];
@@ -1525,6 +1574,55 @@ function _guestPrefsSave(key, value) {
   const all = _guestPrefsLoad();
   all[key] = value;
   try { localStorage.setItem(_GUEST_PREFS_LS, JSON.stringify(all)); } catch {}
+  _guestPrefsPush({[key]: value});
+}
+
+// Профиль на сервере (Фаза 4): браузер — только кэш. Изменения уходят пачкой через
+// 600 мс; при входе профиль сервера побеждает, а то, что жило ТОЛЬКО в браузере
+// (до Фазы 4), разово переносится в профиль — ничего не теряем.
+let _gpPending = {}, _gpTimer = null;
+function _guestPrefsPush(patch) {
+  Object.assign(_gpPending, patch || {});
+  clearTimeout(_gpTimer);
+  _gpTimer = setTimeout(async () => {
+    const body = _gpPending; _gpPending = {};
+    if (!Object.keys(body).length) return;
+    try { await api('POST', '/api/guest/prefs', {prefs: body}); } catch (e) {}
+  }, 600);
+}
+async function _guestPrefsSync() {
+  if (typeof _isGuest !== 'function' || !_isGuest()) return;
+  let srv = null;
+  try { const r = await api('GET', '/api/guest/prefs'); srv = r && r.ok ? (r.prefs || {}) : null; }
+  catch (e) { srv = null; }
+  if (srv === null) return;                       // сервер молчит — живём на кэше браузера
+  const local = _guestPrefsLoad();
+  const onlyLocal = {};
+  for (const k of Object.keys(local)) if (!(k in srv) && _isGuestWritable(k)) onlyLocal[k] = local[k];
+  const merged = Object.assign({}, local, srv);
+  try { localStorage.setItem(_GUEST_PREFS_LS, JSON.stringify(merged)); } catch {}
+  if (Object.keys(onlyLocal).length) _guestPrefsPush(onlyLocal);
+  if (typeof _applyPlayerPrefsToUI === 'function') _applyPlayerPrefsToUI();
+  else _guestPrefsApplyAll();
+  if (merged.language && typeof setLang === 'function' && merged.language !== (S.lang || '')) {
+    try { setLang(merged.language); } catch (e) {}
+  }
+  // Внешний вид из профиля — на новом устройстве сразу его, а не дефолт браузера.
+  try {
+    if (merged['ui-theme'] && merged['ui-theme'] !== localStorage.getItem('amd-theme')) setTheme(merged['ui-theme']);
+    if (merged['ui-font'] && merged['ui-font'] !== localStorage.getItem('amd-font')) setFont(merged['ui-font']);
+    if (merged['ui-skin'] && typeof setSkin === 'function') setSkin(merged['ui-skin'], false);
+    const d = merged['ui-design'];
+    if (d && d !== document.documentElement.dataset.design) {
+      // Макет применяется перезагрузкой (как при выборе плитки). Защита от цикла:
+      // не больше одной перезагрузки на один и тот же макет за сессию вкладки.
+      localStorage.setItem('amd-design', d);
+      if (sessionStorage.getItem('gp-design-applied') !== d) {
+        sessionStorage.setItem('gp-design-applied', d);
+        location.reload();
+      }
+    }
+  } catch (e) {}
 }
 
 // Apply locally-stored guest prefs into S.config on boot, so the UI matches
@@ -1554,7 +1652,7 @@ function renderGuestPrefs() {
   const QSEL = {
     qobuz:  [['7','Hi-Res 24/96'], ['6','FLAC 16/44'], ['5','MP3 320']],
     tidal:  [['hires','Hi-Res / MAX'], ['lossless','LOSSLESS FLAC'], ['high','AAC 320'], ['low','AAC 96']],
-    deezer: [['flac','FLAC'], ['mp3_320','MP3 320'], ['mp3_128','MP3 128']],
+    deezer: [['flac24',t('q.dz_hires')], ['flac','FLAC'], ['mp3_320','MP3 320'], ['mp3_128','MP3 128']],
   };
   const qSel = (svc) => `
     <div class="field-group">
@@ -1753,6 +1851,11 @@ function toastHtml(html, color='var(--green)', sub='', duration=6000) {
 function _toastBuild(msg, asHtml, color, sub, duration) {
   const stack = document.getElementById('notif-stack');
   if(!stack) return;
+  while (stack.children.length >= 3) {
+    const oldest = stack.firstElementChild;
+    if (!oldest) break;
+    oldest.remove();
+  }
   // toast(msg, color, 7000): 21 вызов передаёт длительность третьим аргументом.
   // Раньше число печаталось строкой-подписью «7000», а уведомление жило 6 с
   // (аудит 2026-11, S7: перепись вызовов toast()).
@@ -1871,11 +1974,15 @@ function setTheme(t) {
   root.classList.toggle('light', spec.light);
   root.dataset.theme = t;
   localStorage.setItem('amd-theme', t);
+  // Гость: тема — в профиле на сервере, чтобы ехала на любое его устройство.
+  if ((typeof _isGuest === 'function' && _isGuest()) && typeof _guestPrefsSave === 'function'
+      && (_guestPrefsLoad()['ui-theme'] !== t)) _guestPrefsSave('ui-theme', t);
   // Selection ring on the theme cards in Settings (one per scheme).
   THEME_ORDER.forEach(name => {
     document.getElementById('theme-' + name)?.style.setProperty(
       'border-color', name === t ? 'var(--red)' : 'transparent');
   });
+  try { if (typeof _syncSettingsHub === 'function') _syncSettingsHub(); } catch (_) {}
   const btn = document.getElementById('theme-btn');
   if(btn){ btn.textContent = spec.icon; btn.title = t; }
 }
@@ -1895,6 +2002,8 @@ function setFont(key) {
   document.documentElement.style.setProperty('--font', f.css);
   document.documentElement.style.setProperty('--display', f.display);
   localStorage.setItem('amd-font', key);
+  if ((typeof _isGuest === 'function' && _isGuest()) && typeof _guestPrefsSave === 'function'
+      && (_guestPrefsLoad()['ui-font'] !== key)) _guestPrefsSave('ui-font', key);
   // sync both pickers
   const p1 = document.getElementById('font-picker');
   const p2 = document.getElementById('font-picker2');
@@ -1911,7 +2020,7 @@ function setFont(key) {
 // каждый из них спроектирован сразу на все шесть.
 // 'classic' — значение по умолчанию; оформляющих правил для него в main.css
 // нет ни одного, то есть классика = ровно тот вид, что был до слоя скинов.
-const SKIN_ORDER = ['classic','neon','console','oled'];
+const SKIN_ORDER = ['classic','neon','console','oled','liquid'];
 // cols — сколько карточек в мини-превью: Console обязан показать свою
 // плотность, остальным хватает двух.
 const SKINS = {
@@ -1919,6 +2028,7 @@ const SKINS = {
   neon:    { cap:'s.skin_neon',    sub:'s.skin_neon_sub',    cols:2 },
   console: { cap:'s.skin_console', sub:'s.skin_console_sub', cols:4 },
   oled:    { cap:'s.skin_oled',    sub:'s.skin_oled_sub',    cols:2 },
+  liquid:  { cap:'s.skin_liquid',  sub:'s.skin_liquid_sub',  cols:2 },
 };
 const _SKIN_LS = 'amd-skin';   // pre-WS first frame + guests without a server config
 
@@ -1937,9 +2047,30 @@ function setSkin(name, persist) {
   document.documentElement.dataset.skin = name;
   try { localStorage.setItem(_SKIN_LS, name); } catch (_) {}
   _syncSkinPicker(name);
+  try { if (typeof _syncSettingsHub === 'function') _syncSettingsHub(); } catch (_) {}
   if (!persist) return;
   if (S.config && S.config['ui-skin'] === name) return;   // already the stored pick
   saveSetting('ui-skin', name);
+}
+
+const _FP_STYLES = ['classic', 'apple', 'fullbleed'];
+function getFpStyle() {
+  const c = S.config && S.config['player-fp-style'];
+  if (_FP_STYLES.indexOf(c) >= 0) return c;
+  let ls = '';
+  try { ls = localStorage.getItem('amd-fp-style') || ''; } catch (_) {}
+  return _FP_STYLES.indexOf(ls) >= 0 ? ls : 'classic';
+}
+function setFpStyle(name, persist = true) {
+  if (_FP_STYLES.indexOf(name) < 0) name = 'classic';
+  const fp = document.getElementById('fullscreen-player');
+  if (fp) fp.dataset.fpStyle = name;
+  const sel = document.getElementById('s-player-fp-style');
+  if (sel && sel.value !== name) sel.value = name;
+  try { localStorage.setItem('amd-fp-style', name); } catch (_) {}
+  if (!persist) return;
+  if (S.config && S.config['player-fp-style'] === name) return;
+  saveSetting('player-fp-style', name);
 }
 
 // Один мини-образец = настоящая карточка на токенах --k-* своего скина:
@@ -2232,6 +2363,9 @@ async function artistReleaseDownload(service, releaseId, title, artist) {
     const d = await r.json();
     const url = d.album?.url;
     if (!url) { toast(t('t.no_alb_url'), 'var(--red)'); return; }
+    // Веб-гость + Qobuz/Deezer → прямо в устройство, мимо очереди (direct ведёт
+    // свой прогресс/тосты). Владелец/бот → штатная очередь ниже.
+    if (typeof _tryGuestDirect === 'function' && _tryGuestDirect(url)) return;
     const res = await api('POST', '/api/queue/add', {url, quality: resolveQuality(service), title, artist});
     if (res.ok) toast('+ '+title+' → '+t('q.queue_word'));
     else toast(t('t.error_c') + (res.detail || '?'), 'var(--red)');
@@ -2277,6 +2411,8 @@ async function albumAddTrack(urlOrId, title, artist){
   if(!urlOrId || !urlOrId.startsWith('http')){
     toast(t('t.no_trk_url'),'var(--red)'); return;
   }
+  // Веб-гость + Qobuz/Deezer → трек прямо в устройство, мимо очереди.
+  if (typeof _tryGuestDirect === 'function' && _tryGuestDirect(urlOrId)) return;
   const _b = {url: urlOrId, quality: resolveQuality(detectSvcFromUrl(urlOrId) || 'apple'), title, artist};
   if(_albumPubwChecked()) _b.public_wrapper = true;
   const r = await api('POST', '/api/queue/add', _b);
@@ -2362,6 +2498,7 @@ function _relStopPoll() {
 }
 function _relStartPoll() {
   if (_relPollHandle) return;
+  if (typeof _isGuest === 'function' && _isGuest()) return;   // опрос Spotify-скана владельца; у гостя источника spotify нет
   _relPollRuns = 0;
   _relPollHandle = setInterval(_relPollOnce, _REL_POLL_MS);
 }
@@ -2433,6 +2570,129 @@ async function convertRelease(spotifyUrl, title, artist) {
 // SoundCloud UI extracted to /static/js/sc.js
 
 // Media Session + local library + play-album + quality + spectrogram → moved to its own module file (see index.html).
+
+(function _initLiquidTabPills() {
+  function wireBar(bar) {
+    if (!bar || bar._lgWired) return;
+    bar._lgWired = true;
+    let pill = bar.querySelector('.lg-tab-pill');
+    if (!pill) {
+      pill = document.createElement('div');
+      pill.className = 'lg-tab-pill';
+      bar.appendChild(pill);
+    }
+    let lastX = null;
+    let stretchTimer = null;
+    const sync = () => {
+      const act = bar.querySelector('.mobile-tab.active');
+      if (!act || !act.offsetWidth) { pill.style.opacity = '0'; return; }
+      pill.style.opacity = '1';
+      const br = bar.getBoundingClientRect();
+      const tr = act.getBoundingClientRect();
+      const x = tr.left - br.left;
+      const w = tr.width;
+      pill.style.width = w + 'px';
+      const moved = lastX !== null && Math.abs(x - lastX) > 6;
+      lastX = x;
+      if (moved) {
+        clearTimeout(stretchTimer);
+        pill.style.transform = `translate3d(${x}px, 0, 0) scaleX(1.16)`;
+        stretchTimer = setTimeout(() => {
+          pill.style.transform = `translate3d(${x}px, 0, 0) scaleX(1)`;
+        }, 160);
+      } else {
+        pill.style.transform = `translate3d(${x}px, 0, 0) scaleX(1)`;
+      }
+    };
+    const obs = new MutationObserver(sync);
+    bar.querySelectorAll('.mobile-tab').forEach(t => obs.observe(t, { attributes: true, attributeFilter: ['class'] }));
+    window.addEventListener('resize', sync);
+    setTimeout(sync, 60);
+    bar._lgSync = sync;
+  }
+  function boot() {
+    wireBar(document.getElementById('mobile-tabbar'));
+    wireBar(document.getElementById('mobile-guest-tabbar'));
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+  window._syncLiquidTabPills = () => {
+    document.getElementById('mobile-tabbar')?._lgSync?.();
+    document.getElementById('mobile-guest-tabbar')?._lgSync?.();
+  };
+})();
+
+(function _initMotionEngine() {
+  const MAX_STAGGER = 12;
+  const CLOSE_MS = 180;
+  const INTERACTABLES = '.btn, .chip, .pill, .release-card, .album-card, .queue-item';
+  const STAGGER_TARGETS = '.release-card, .album-card, .track-row, .queue-item, .gh-row';
+
+  const listObserver = ('IntersectionObserver' in window) ? new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        window._animateListItems(entry.target);
+        listObserver.unobserve(entry.target);
+      }
+    });
+  }, { threshold: 0.05 }) : null;
+
+  window._animateListItems = (container) => {
+    const el = typeof container === 'string' ? document.querySelector(container) : container;
+    if (!el) return;
+    const items = el.querySelectorAll(STAGGER_TARGETS);
+    if (!items.length) return;
+    requestAnimationFrame(() => {
+      items.forEach((item, index) => {
+        item.style.setProperty('--lg-i', Math.min(index, MAX_STAGGER));
+        requestAnimationFrame(() => item.classList.add('lg-in'));
+      });
+    });
+  };
+
+  window._animateModalClose = (el, cb) => {
+    const target = typeof el === 'string' ? document.querySelector(el) : el;
+    if (!target) { cb?.(); return; }
+    target.classList.add('closing');
+    setTimeout(() => {
+      target.classList.remove('closing');
+      if (typeof cb === 'function') cb();
+    }, CLOSE_MS);
+  };
+
+  const viewObserver = new MutationObserver((mutations) => {
+    mutations.forEach(m => {
+      if (m.attributeName === 'class' && m.target.classList.contains('active')) {
+        window._animateListItems(m.target);
+        window._syncLiquidTabPills?.();
+      }
+    });
+  });
+
+  const clearPress = () => {
+    document.querySelectorAll('.lg-pressing').forEach(el => el.classList.remove('lg-pressing'));
+  };
+  document.addEventListener('pointerdown', (e) => {
+    const t = e.target instanceof Element ? e.target.closest(INTERACTABLES) : null;
+    if (t) t.classList.add('lg-pressing');
+  }, { passive: true });
+  ['pointerup', 'pointercancel', 'blur'].forEach(evt => {
+    window.addEventListener(evt, clearPress, { passive: true });
+  });
+
+  function boot() {
+    document.querySelectorAll('.view').forEach(view => {
+      viewObserver.observe(view, { attributes: true, attributeFilter: ['class'] });
+      if (view.classList.contains('active')) window._animateListItems(view);
+    });
+    if (listObserver) {
+      document.querySelectorAll('.modal-box, #mobile-drawer, .fp-overlay').forEach(el => listObserver.observe(el));
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+  window._observeElementEntry = (el) => { if (el && listObserver) listObserver.observe(el); };
+})();
 
 
 

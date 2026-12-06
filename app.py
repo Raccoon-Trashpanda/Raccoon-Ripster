@@ -992,7 +992,9 @@ app.add_middleware(
 # the CURRENT public-url's hostname, read live from config on every request
 # (cheap — no I/O) so it tracks tunnel restarts/reconfiguration without an
 # app restart.
-_TRUSTED_HOST_STATIC   = {"127.0.0.1", "localhost"}
+_TRUSTED_HOST_STATIC   = {"127.0.0.1", "localhost"} | {
+    _h.strip().lower() for _h in (os.environ.get("RIPSTER_TRUSTED_HOSTS") or "").split(",") if _h.strip()
+}
 _TRUSTED_HOST_SUFFIXES = (
     "serveousercontent.com", "serveo.net", "trycloudflare.com",
     "ngrok-free.app", "ngrok.app", "ngrok.io",

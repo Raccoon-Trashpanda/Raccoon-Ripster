@@ -683,6 +683,10 @@ async function _scDrmHls(audioEl, item, playBtn, playBtnB) {
 
   // ── CTR = CENC/Widevine (Chrome, Edge, Firefox) ───────────────────────────
   // Widevine pre-flight — fail fast before loading HLS.js.
+  if (typeof navigator?.requestMediaKeySystemAccess !== 'function') {
+    window._scDrmPrefer = 'ctr';
+    return;
+  }
   try {
     await navigator.requestMediaKeySystemAccess('com.widevine.alpha', [{
       initDataTypes: ['cenc'],
@@ -821,7 +825,8 @@ function _audioHasNativeHls(audioEl) {
 }
 
 function _waCanPlay(item) {
-  if (!item) return false;
+  if (!item || item._waFailed) return false;
+  if (item.format === 'hls' || item.format === 'drm-hls-ctr' || item.format === 'drm-hls-cbc') return false;
   const _svc = _effSvc(item);
   // Сэмпл-точный gapless (движок Web Audio) требует скачать и раскодировать
   // трек ЦЕЛИКОМ до первого сэмпла. У часового микса это минуты ожидания,
@@ -1088,6 +1093,10 @@ window._scDrmPrefer = 'ctr';
       body: JSON.stringify({ msg: '[DRM] iOS WebKitMediaKeys → prefer=cbc', ua: navigator.userAgent.slice(0, 150) }) }).catch(() => {});
     return;
   }
+  if (typeof navigator?.requestMediaKeySystemAccess !== 'function') {
+    window._scDrmPrefer = 'ctr';
+    return;
+  }
   try {
     await navigator.requestMediaKeySystemAccess('com.widevine.alpha', [{
       initDataTypes: ['cenc'],
@@ -1245,6 +1254,8 @@ async function _waResolveUrl(item) {
   if (ct.includes('application/json')) {
     const j = await resp.json();
     item.url = j?.url || '';
+    if (j?.format) item.format = j.format;
+    if (j?.mime) item.mime = j.mime;
     if (j?.artwork && !item.cover) item.cover = j.artwork;
     return {url: item.url, status: 200};
   }
@@ -1348,13 +1359,17 @@ async function _waPlay(idx, startAtSec = 0) {
       if (idx + 1 < Preview.queue.length) return _waPlay(idx + 1, 0);
       return false;
     }
+    if (item.format === 'hls' || item.format === 'drm-hls-ctr' || item.format === 'drm-hls-cbc' || /\.m3u8(\?|$)/i.test(r.url)) {
+      item._waFailed = true;
+      _WA.loading = false;
+      return _playPreviewAt(idx);
+    }
     try { buffer = await _waLoadBuffer(r.url); }
     catch (e) {
-      console.warn('[gapless] decode failed:', e.message);
+      console.warn('[gapless] decode failed, falling back to <audio>:', e.message);
+      item._waFailed = true;
       _WA.loading = false;
-      // Advance on decode failure too
-      if (idx + 1 < Preview.queue.length) return _waPlay(idx + 1, 0);
-      return false;
+      return _playPreviewAt(idx);
     }
   }
   // Stop any in-flight source — И curSource, И запланированный стык. Раньше
@@ -1908,6 +1923,9 @@ requestAnimationFrame(_ppMsLoop);
 function _playerCfgChanged() {
   // Spin toggle is purely CSS — body class flips it.
   document.body.classList.toggle('no-spin', !(S.config?.['player-spin']));
+  if (typeof getFpStyle === 'function' && typeof setFpStyle === 'function') {
+    setFpStyle(getFpStyle(), false);
+  }
 }
 
 // ── Draggable seek bars (pointer-capture, click + drag both work) ─────────
@@ -3568,6 +3586,7 @@ function fpSyncMeta(item) {
   // Своя догадка по битрейту уже разъезжалась с ними (FLAC против 320),
   // поэтому источник правды один. Нет подписи — прячем строку целиком.
   _fpFmtSync(item);
+  _fpLikeSync(item);
   if (art) {
     // Crossfade: preload the new image, then swap into place. The old <img>
     // fades to 0 over the same span. Skips work if the URL hasn't changed —
@@ -3674,14 +3693,24 @@ function _fpGlyphSync() {
 // Пока плеер открыт, этот же цвет получают <html>, <body>, theme-color и сам
 // контейнер; при закрытии всё возвращается как было.
 const _FPEDGE = { saved: null };
+function _hslToHex(h, s, l) {
+  h = ((Number(h) || 0) % 360 + 360) % 360;
+  s = Math.max(0, Math.min(100, Number(s) || 0)) / 100;
+  l = Math.max(0, Math.min(100, Number(l) || 0)) / 100;
+  const k = n => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = n => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  const hex = x => Math.round(x * 255).toString(16).padStart(2, '0');
+  return `#${hex(f(0))}${hex(f(8))}${hex(f(4))}`;
+}
 function _fpEdgeColor() {
   const fp = document.getElementById('fullscreen-player');
   if (fp && fp.classList.contains('fp-has-amb')) {
-    const h = fp.style.getPropertyValue('--fp-amb-h') || '300';
+    const h = parseFloat(fp.style.getPropertyValue('--fp-amb-h')) || 300;
     const sat = parseFloat(fp.style.getPropertyValue('--fp-amb-s')) || 40;
-    return `hsl(${h}, ${Math.round(sat * 0.55)}%, 13%)`;
+    return _hslToHex(h, Math.round(sat * 0.62), 19);
   }
-  return '#16131c';
+  return '#1d1926';
 }
 function _fpEdgeApply(on) {
   const fp = document.getElementById('fullscreen-player');
@@ -3691,10 +3720,12 @@ function _fpEdgeApply(on) {
     if (!_FPEDGE.saved) _FPEDGE.saved = { meta: meta ? meta.getAttribute('content') : null,
                                           html: de.style.backgroundColor, body: b.style.backgroundColor };
     const c = _fpEdgeColor();
+    de.style.setProperty('--fp-edge', c);
     if (fp) fp.style.setProperty('--fp-edge', c);
     de.style.backgroundColor = c; b.style.backgroundColor = c;
     if (meta) meta.setAttribute('content', c);
   } else if (_FPEDGE.saved) {
+    de.style.removeProperty('--fp-edge');
     de.style.backgroundColor = _FPEDGE.saved.html; b.style.backgroundColor = _FPEDGE.saved.body;
     if (meta && _FPEDGE.saved.meta != null) meta.setAttribute('content', _FPEDGE.saved.meta);
     _FPEDGE.saved = null;
@@ -3862,7 +3893,7 @@ function fpSetSleep(minutes) {
 //       занимает ~0.4 с — глаз видел строку в пути, когда её уже пели. Строка
 //       активируется с упреждением LEAD, слова — точно по времени.
 const _LRC = { lines: [], words: [], plain: '', rows: [], activeIdx: -1, wordKey: '', fetchKey: '',
-               open: false, has: false, lastCur: 0 };
+               open: false, has: false, lastCur: 0, transOn: false, trans: [], transKey: '' };
 let _lrcRaf = 0;
 const _LRC_LEAD_WORDS = 0.28;   // с, строка встаёт по центру к первому слогу
 const _LRC_LEAD_LINES = 0.12;   // с, у построчного LRC метка и так «на вдохе»
@@ -4180,7 +4211,7 @@ async function fpFetchLyrics() {
   const body   = document.getElementById('fp-lyrics-body');
   if (_LRC.fetchKey === key) { _renderLrcBody(); _lrcAfterData(); return; }
   _LRC.fetchKey = key; _LRC.lines = []; _LRC.words = []; _LRC.plain = ''; _LRC.rows = [];
-  _LRC.activeIdx = -2; _LRC.wordKey = '';
+  _LRC.activeIdx = -2; _LRC.wordKey = ''; _LRC.trans = []; _LRC.transKey = '';
   if (status) status.textContent = t('player.loading');
   if (body)   body.innerHTML = '';
   if (!item.artist || !item.title) {
@@ -4275,14 +4306,20 @@ function _renderLrcBody() {
       const inner = (ln.words || []).map((w, j) =>
         `<span class="lrc-w" data-li="${i}" data-wi="${j}">${esc(w.w)}</span>${w.sp ? ' ' : ''}`
       ).join('') || '·';
-      return `<div class="lrc-line lrc-ws" data-i="${i}">${inner}</div>`;
+      const tr = (_LRC.transOn && _LRC.trans[i]) ? `<span class="lrc-tr">${esc(_LRC.trans[i])}</span>` : '';
+      return `<div class="lrc-line lrc-ws" data-i="${i}">${inner}${tr}</div>`;
     }).join('');
   } else if (_LRC.lines.length) {
-    body.innerHTML = cd + _LRC.lines.map((l, i) =>
-      `<div class="lrc-line" data-i="${i}">${esc(l.text || '♪')}</div>`
-    ).join('');
+    body.innerHTML = cd + _LRC.lines.map((l, i) => {
+      const tr = (_LRC.transOn && _LRC.trans[i]) ? `<span class="lrc-tr">${esc(_LRC.trans[i])}</span>` : '';
+      return `<div class="lrc-line" data-i="${i}">${esc(l.text || '♪')}${tr}</div>`;
+    }).join('');
   } else if (_LRC.plain) {
-    body.innerHTML = `<div class="lrc-plain">${esc(_LRC.plain)}</div>`;
+    const pLines = _LRC.plain.split('\n');
+    body.innerHTML = `<div class="lrc-plain">${pLines.map((ln, i) => {
+      const tr = (_LRC.transOn && _LRC.trans[i]) ? `<span class="lrc-tr">${esc(_LRC.trans[i])}</span>` : '';
+      return `<div>${esc(ln)}${tr}</div>`;
+    }).join('')}</div>`;
   } else {
     body.innerHTML = '<div class="lrc-empty">…</div>';
   }
@@ -4384,20 +4421,135 @@ function _lrcFrame(cur, instant) {
 }
 
 // Share — copy current item URL (or the service link)
-function fpShare() {
+async function fpToggleLyricsTranslate() {
+  const btn = document.getElementById('fp-lyr-tr-btn');
+  _LRC.transOn = !_LRC.transOn;
+  if (btn) btn.classList.toggle('on', _LRC.transOn);
+  if (!_LRC.transOn) { _renderLrcBody(); _lrcFrame(_lrcNow(), true); return; }
+  const srcLines = _LRC.words.length
+    ? _LRC.words.map(ln => (ln.words || []).map(w => w.w).join(' ').trim())
+    : _LRC.lines.length
+      ? _LRC.lines.map(l => String(l.text || '').trim())
+      : _LRC.plain
+        ? _LRC.plain.split('\n').map(s => s.trim())
+        : [];
+  if (!srcLines.length) return;
+  const target = (typeof S !== 'undefined' && S.lang === 'en') ? 'en' : 'ru';
+  const tk = target + '|' + (_LRC.fetchKey || '');
+  if (_LRC.transKey === tk && _LRC.trans.length) {
+    _renderLrcBody(); _lrcFrame(_lrcNow(), true); return;
+  }
+  if (btn) btn.textContent = t('fp.translating');
+  try {
+    const r = await api('POST', '/api/lyrics/translate', { lines: srcLines, target });
+    if (r && r.ok && Array.isArray(r.lines)) {
+      _LRC.trans = r.lines;
+      _LRC.transKey = tk;
+    } else if (r && r.error) {
+      toast(r.error, 'var(--red)');
+      _LRC.transOn = false;
+      if (btn) btn.classList.remove('on');
+    }
+  } catch (e) {
+    toast(e.message || 'Translate failed', 'var(--red)');
+    _LRC.transOn = false;
+    if (btn) btn.classList.remove('on');
+  } finally {
+    if (btn) btn.textContent = t('fp.translate');
+  }
+  _renderLrcBody();
+  _lrcFrame(_lrcNow(), true);
+}
+
+async function fpDownloadCurrent() {
   const item = Preview.queue[Preview.idx];
-  const link = item?.shareUrl || item?.url || location.href;
+  const url = item?.shareUrl || item?.url || '';
+  if (!url || !/^https?:\/\//i.test(url)) {
+    toast(t('fp.no_url'), 'var(--orange)');
+    return;
+  }
+  _haptic(8);
+  const svc = item?.service || '';
+  const q = (typeof resolveQuality === 'function' && svc) ? resolveQuality(svc) : undefined;
+  try {
+    const r = await api('POST', '/api/queue/add', { url, quality: q, source: 'player' });
+    if (r && r.id) {
+      toast('✓ ' + t('fp.dl_added') + (item?.title ? ': ' + item.title : ''), 'var(--green)');
+      if (typeof pullQueue === 'function') pullQueue();
+    } else {
+      toast((r && r.error) || t('fp.no_url'), 'var(--red)');
+    }
+  } catch (e) {
+    toast('✗ ' + (e.message || 'Error'), 'var(--red)');
+  }
+}
+
+function _fpLikeKey(item) {
+  if (!item) return '';
+  return item.posKey || item.url || item.permalink || ((item.service || '') + ':' + (item.id || item.title || ''));
+}
+function _fpLikesMap() {
+  try { return JSON.parse(localStorage.getItem('ripster-track-likes') || '{}') || {}; } catch { return {}; }
+}
+function _fpLikeSync(item) {
+  const btn = document.getElementById('fp-like-btn');
+  if (!btn) return;
+  const k = _fpLikeKey(item);
+  const on = !!(k && _fpLikesMap()[k]);
+  btn.classList.toggle('is-liked', on);
+  btn.setAttribute('aria-pressed', String(on));
+}
+function fpToggleLike() {
+  const item = Preview.queue[Preview.idx];
+  const k = _fpLikeKey(item);
+  if (!k) return;
+  const map = _fpLikesMap();
+  const next = !map[k];
+  if (next) map[k] = { title: item.title || '', artist: item.artist || '', at: Date.now() };
+  else delete map[k];
+  try { localStorage.setItem('ripster-track-likes', JSON.stringify(map)); } catch {}
+  _fpLikeSync(item);
+  _haptic(8);
+}
+
+function _fpCopyFallback(text) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+async function fpShare() {
+  const item = Preview.queue[Preview.idx];
+  const link = item?.shareUrl || item?.url || item?.permalink || location.href;
+  const title = item ? [item.artist, item.title].filter(Boolean).join(' — ') : 'Ripster';
+  _haptic(6);
   if (navigator.share) {
-    navigator.share({ title: item?.title || 'Ripster', url: link }).catch(() => {});
-  } else {
     try {
-      navigator.clipboard.writeText(link);
-      toast(t('p.link_copied'), 'var(--green)', '', 2000);
-    } catch {
-      toast(t('t.copy_fail'), 'var(--red)');
+      await navigator.share({ title: title || 'Ripster', url: link });
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
     }
   }
-  _haptic(6);
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(link);
+      toast(t('p.link_copied'), 'var(--green)', '', 2000);
+      return;
+    }
+  } catch {}
+  if (_fpCopyFallback(link)) toast(t('p.link_copied'), 'var(--green)', '', 2000);
+  else toast(t('t.copy_fail'), 'var(--red)');
 }
 
 // «⋯» — все действия плеера списком с подписями. Каждая строка зовёт ТОТ ЖЕ
@@ -4408,6 +4560,7 @@ function fpMenu(ev) {
     const sp = document.getElementById('fp-speed-val')?.textContent || '1×';
     const rows = [
       ['fpToggleLyrics()', 'fp.lyrics_title', ''],
+      ['fpDownloadCurrent()', 'fp.download_title', ''],
       ['togglePlayerQueue()', 'pq.title', ''],
       ['digsRadioToggle()', 'fp.radio_title', ''],
       ['fpToggleSleepMenu(event)', 'fp.sleep_timer', document.getElementById('fp-sleep-val')?.textContent || ''],
@@ -4656,7 +4809,9 @@ function _fpAttachGestures() {
 // Init FP behaviors once the DOM is ready
 window.addEventListener('load', () => {
   _fpAttachRipples();
-  _fpAttachGestures();
+  // Жест «свернуть» теперь ведёт rp_feel.js (пружина со скоростью пальца, затемнение за
+  // шторкой, резинка вверх); старый — только если движка жестов нет.
+  if (!window.RpMotion) _fpAttachGestures();
   // Restore saved speed
   try {
     const s = parseFloat(localStorage.getItem('ripster_playback_speed') || '1');

@@ -14,19 +14,28 @@ import re
 import sys
 import platform
 from pathlib import Path
-from .base import EngineBase, EngineResult
+from .base import EngineBase, EngineResult, Event, EventKind, LineLevel, _strip_ansi
 from .registry import register
 from ripster import http_client as _HTTP
 from ripster.py_runtime import app_python
 
 _QUALITIES = [
+    {"id": "flac24",  "label": "FLAC Hi-Res", "sub": "24-bit, до 192 кГц (где есть у трека)", "badge": "HI-RES", "color": "#d4a017", "bitrate": "24-bit", "ext": "flac", "req": "premium"},
     {"id": "flac",    "label": "FLAC",    "sub": "Lossless CD quality", "badge": "LOSSLESS", "color": "#3ecfaa", "bitrate": "1411 kbps", "ext": "flac", "req": "premium"},
     {"id": "mp3_320", "label": "MP3 320", "sub": "High quality lossy",  "badge": "LOSSY",    "color": "#EF9F27", "bitrate": "320 kbps",  "ext": "mp3",  "req": "premium"},
     {"id": "mp3_128", "label": "MP3 128", "sub": "Standard quality",    "badge": "LOSSY",    "color": "#EF9F27", "bitrate": "128 kbps",  "ext": "mp3",  "req": "free"},
 ]
 
-# deemix --bitrate integers: 1=128 kbps, 3=320 kbps, 9=FLAC
-_BITRATE = {"flac": "9", "mp3_320": "3", "mp3_128": "1"}
+# deemix --bitrate integers: 1=128 kbps, 3=320 kbps, 9=FLAC.
+# "flac24" понимает только наша обёртка deemix_hires_run.py (Hi-Res, FLAC_24, с откатом на FLAC).
+_BITRATE = {"flac24": "flac24", "flac": "9", "mp3_320": "3", "mp3_128": "1"}
+_HIRES_RUNNER = Path(__file__).with_name("deemix_hires_run.py")
+
+# Маркеры обёртки deemix_hires_run.py: строка «FLAC_24 (24 бит)» — хай-рез приехал,
+# «берём FLAC» — FLAC_24 на этот трек не нашлось. Это единственный честный источник
+# глубины для движка: папка называется по ЗАПРОШЕННОМУ качеству и молча врёт.
+_RE_HIRES_GOT      = re.compile(r"hires\].*FLAC_24\s*\(24")
+_RE_HIRES_FALLBACK = re.compile(r"hires\].*берём FLAC")
 
 _RE_DONE       = re.compile(r"\bDone\b|\bFinished\b|\bsaved\b|\bCompleted\b", re.I)
 _RE_ERR        = re.compile(r"\berror\b|\bfailed\b|cannot|invalid", re.I)
@@ -40,6 +49,17 @@ _RE_TRACK_DONE = re.compile(r"Completed\s+download\s+of", re.I)
 _RE_FOUND_TRACKS = re.compile(r"Found\s+(\d+)\s+tracks?", re.I)
 # Маркер сорванного трека: «Failed to download track 4» / «Track 09 failed: …».
 _RE_TRACK_FAILED = re.compile(r"Failed to download|Track \d+ failed", re.I)
+# Транспортный обрыв к media.deezer.com. КЛЮЧЕВОЕ: deemix ловит исключение
+# внутри трека, печатает его И ВСЁ РАВНО доходит до «All done!» с 0 сохранённых
+# (лог 15.11.2026: ConnectTimeout, затем SSLEOFError на /v1/get_url). Поэтому
+# «All done + 0 = права» — ложь: это сеть/туннель, и повтор как раз помогает.
+# Отдельно от прав/качества (те дают СВОИ фразы выше и сюда не доходят).
+_RE_NET_FAIL = re.compile(
+    r"connecttimeout|readtimeout|timed out|max retries exceeded|"
+    r"ssleoferror|unexpected_eof_while_reading|ssl:\s|sslerror|"
+    r"connectionreseterror|remotedisconnected|connection aborted|"
+    r"connection reset|newconnectionerror|failed to establish a new connection",
+    re.I)
 
 
 def _last_error_line(log_text: str) -> str:
@@ -153,8 +173,9 @@ def _write_deemix_config(lyrics: bool | None = None, synced_lyrics: bool | None 
         data["lyrics"] = bool(lyrics)
     if synced_lyrics is not None:
         data["syncedLyrics"] = bool(synced_lyrics)
+    from ripster.atomic_io import atomic_write_text  # аудит 2026-11, S3-F9
     try:
-        cfg_file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(cfg_file, json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     except Exception as e:
         print(f"[deezer] cannot write deemix config: {e}", flush=True)
 
@@ -195,15 +216,20 @@ def _ensure_media_patch() -> None:
 
 
 # deemix's generateTrackName (deemix/utils/pathtemplates.py) заменяет плейсхолдеры
-# БЕЗУСЛОВНО: `filename.replace("%upc%", track.album.barcode)` и то же для %isrc%
-# и %upc% в шаблоне папки. У трека без UPC/ISRC поле = None → `str.replace(x, None)`
-# бросает TypeError уже ПОСЛЕ скачивания файла, но ДО маркера «Completed download
-# of» → Ripster считал tracks_ok=0 и врал «ни один трек не скачался». Чиним ПРИЧИНУ:
-# None → "". Патч vendor-файла на диске, идемпотентно, перед каждым прогоном.
+# БЕЗУСЛОВНО: `filename.replace("%upc%", track.album.barcode)` и то же для %isrc%.
+# У трека без UPC/ISRC поле = None → `str.replace(x, None)` бросает
+# `TypeError: replace() argument 2 must be str, not None` уже ПОСЛЕ скачивания
+# файла (deemix печатает «Download at 100%», «Finished downloading», «All done!»),
+# но ДО маркера «Completed download of» — поэтому Ripster считал tracks_ok=0 и
+# врал гостю «ни один трек не скачался», хотя файл на диске (errors.log 22.10,
+# трек RockSalt Bangladesh без barcode). Чиним ПРИЧИНУ: None → "". Патчим как и
+# media-guard — vendor-файл на диске, идемпотентно, перед каждым прогоном (survives
+# pip upgrade): deemix живёт в subprocess, in-process monkeypatch до него не дойдёт.
 _UPC_BAD  = 'filename = filename.replace("%upc%", track.album.barcode)'
 _UPC_GOOD = 'filename = filename.replace("%upc%", str(track.album.barcode or ""))'
 _ISRC_BAD  = 'filename = filename.replace("%isrc%", track.ISRC)'
 _ISRC_GOOD = 'filename = filename.replace("%isrc%", str(track.ISRC or ""))'
+# то же для шаблона ПАПКИ (generateAlbumName): %upc% с album.barcode=None
 _FOLDER_UPC_BAD  = 'foldername = foldername.replace("%upc%", album.barcode)'
 _FOLDER_UPC_GOOD = 'foldername = foldername.replace("%upc%", str(album.barcode or ""))'
 
@@ -220,8 +246,11 @@ def _patch_deemix_pathtemplates_src(src: str) -> str:
 
 
 def _ensure_deemix_barcode_patch() -> None:
-    """Патч deemix на диске: None barcode/ISRC в шаблоне имени/папки → "" (не крашить).
-    Self-healing: применяется перед каждым прогоном (survives pip upgrade)."""
+    """Патч deemix на диске: None barcode/ISRC в шаблоне имени → "" (не крашить).
+
+    Трек без UPC ронял deemix TypeError'ом, Ripster рапортовал ложный провал при
+    реально скачанном файле. Self-healing: применяется перед каждым прогоном.
+    """
     try:
         import deemix.utils.pathtemplates as _pt
         p = Path(_pt.__file__)
@@ -379,6 +408,16 @@ class DeezerEngine(EngineBase):
     # Ссылка этого прогона — чтобы при отказе спросить у Deezer, в каких
     # странах релиз разрешён (гео-блок vs «нет в качестве»).
     _last_url = ""
+    # Запрошенное качество этого прогона: движок получает его только в build_cmd,
+    # а по нему движок отличает законный FLAC от отката, когда FLAC_24 просили,
+    # а приехал 16-бит. Паттерн — YandexEngine._requested_ymd_q.
+    _requested_bitrate = ""
+    _shortfall_warned = False
+
+    _SHORTFALL_MSG = (
+        "Deezer has no Hi-Res (FLAC 24-bit) for these tracks — a regular 16-bit "
+        "FLAC was delivered instead. The file on disk is NOT hi-res."
+    )
 
     def qualities(self) -> list[dict]:
         return [{**q, "engine": self.name} for q in _QUALITIES]
@@ -395,6 +434,10 @@ class DeezerEngine(EngineBase):
         cfg_override = config.get("_deezer_cfg_dir") or ""
         out_path = config.get("deezer-save-path") or config.get("save-path", "downloads")
         bitrate  = _BITRATE.get(quality, "3")
+        # Память о том, что именно просили: без неё движок не может отличить
+        # законный FLAC от отката, когда FLAC_24 просили, а витрина отдала 16 бит.
+        self._requested_bitrate = (quality or "").strip().lower()
+        self._shortfall_warned = False
         # ALWAYS run deemix as a module on the SAME interpreter — never the
         # deemix.exe console-script shim and never shutil.which("deemix"). The
         # setuptools .exe shim does NOT execute under the isolated embeddable
@@ -403,7 +446,10 @@ class DeezerEngine(EngineBase):
         # PATH (so AMD can find ffmpeg), so which("deemix") SUCCEEDS in-server and
         # returns that broken shim — it's None only in a bare shell, which is why
         # standalone tests passed. deemix ships __main__, so `-m deemix` is correct.
-        deemix_cmd = [app_python(), "-m", "deemix"]
+        # Always launch via deemix_hires_run.py wrapper: it adds gw-light.php
+        # fallback for NZ/early releases & public API quota errors, and handles
+        # FLAC_24 when quality == "flac24".
+        deemix_cmd = [app_python(), str(_HIRES_RUNNER)]
 
         # Ensure output folder exists so deemix doesn't bail on a missing path
         try:
@@ -463,7 +509,29 @@ class DeezerEngine(EngineBase):
             return int(m_frac.group(1)), int(m_frac.group(2))
         return current, total
 
-    def is_finished(self, log_text: str, rc: int = -1) -> EngineResult:
+    def iter_events(self, line: str, *, progress: tuple[int, int]):
+        # LINE и PROGRESS — ровно как в мосте базового класса (classify_line и
+        # parse_progress остаются единственными судьями); добавляем только ранний
+        # warning о подмене глубины — человек видит его ДО «готово», а не
+        # постфактум в истории. Одно на прогон: на альбоме из двадцати треков
+        # двадцать одинаковых строк вытеснили бы из консоли всё остальное.
+        clean = _strip_ansi(line)
+        yield Event(kind=EventKind.LINE, message=clean,
+                    level=LineLevel(self.classify_line(clean)))
+        if (self._requested_bitrate == "flac24" and not self._shortfall_warned
+                and _RE_HIRES_FALLBACK.search(clean)):
+            self._shortfall_warned = True
+            yield Event(kind=EventKind.LINE, level=LineLevel.WARN,
+                        message=self._SHORTFALL_MSG)
+        new_cur, new_tot = self.parse_progress(clean, *progress)
+        if (new_cur, new_tot) != progress:
+            yield Event(kind=EventKind.PROGRESS, current=new_cur, total=new_tot)
+
+    def is_finished(self, log_text: str, rc: int = -1, *, requested: str = "") -> EngineResult:
+        if requested:
+            # Явный запрос — для вызывающих мимо build_cmd (тесты, ночной аудит).
+            # В продукте запрошенное качество уже лежит в _requested_bitrate.
+            self._requested_bitrate = requested.strip().lower()
         low = log_text.lower()
         tracks_ok = len(_RE_TRACK_DONE.findall(log_text))
         # ARL missing OR invalid/expired: deemix VALIDATES the .arl file and, if it's
@@ -558,13 +626,25 @@ class DeezerEngine(EngineBase):
         if "all done" in low or _RE_DONE.search(low):
             from .errors import extract_traceback_summary
             if tracks_ok == 0:
+                # СНАЧАЛА отсекаем сетевой обрыв. deemix ПЕЧАТАЕТ «All done!» даже
+                # когда трек умер на ConnectTimeout/SSL-EOF к media.deezer.com
+                # (лог 15.11.2026: Max retries exceeded → All done, 0 сохранено).
+                # Прежняя посылка «All done ⇒ не сеть» ложна. Здесь повтор/туннель
+                # ПОМОГАЕТ, поэтому НЕ ставим abort_reason и честно зовём сетью.
+                if _RE_NET_FAIL.search(log_text):
+                    return EngineResult(
+                        False,
+                        error="Deezer: связь с источником (media.deezer.com) оборвалась "
+                              "на середине — таймаут/SSL-обрыв, а не права на трек. "
+                              "Файлы не скачались. Повтори загрузку: сетевой сбой обычно "
+                              "разовый; если повторяется — дело в туннеле/маршруте до Deezer.")
                 # "All done" but nothing was actually saved — report failure.
-                # deemix дошёл до «All done» и не сохранил НИ ОДНОГО трека — это
-                # ДЕТЕРМИНИРОВАННЫЙ исход (нет прав/качества), а не сетевой обрыв:
-                # тот не дал бы маркер «All done». Повтор через 15с вернёт тот же
-                # «0 треков» слово в слово (владелец, «холостые повторы» 14.11.2026).
-                # Помечаем abort_reason — раннер читает сам факт аборта и не крутит
-                # впустую; фразонезависимо, ровно как просил комментарий в runner.py.
+                # deemix дошёл до «All done» и не сохранил НИ ОДНОГО трека без следов
+                # сетевого обрыва — это ДЕТЕРМИНИРОВАННЫЙ исход (нет прав/качества).
+                # Повтор через 15с вернёт тот же «0 треков» слово в слово (владелец,
+                # «холостые повторы» 14.11.2026). Помечаем abort_reason — раннер читает
+                # сам факт аборта и не крутит впустую; фразонезависимо, ровно как просил
+                # комментарий в runner.py (дописывать строки в _RE_NO_RETRY там признано тупиком).
                 self.abort_reason = ("Deezer: прогон дошёл до конца, но не сохранил ни "
                                      "одного трека — проверь ARL и качество. Повтор не "
                                      "поможет: источник отдаёт пусто на этих правах.")
@@ -595,6 +675,19 @@ class DeezerEngine(EngineBase):
                     True, tracks_ok=tracks_ok, tracks_err=shortfall,
                     error=f"Deezer: сохранено {tracks_ok} из {planned or '?'}, сорвано "
                           f"{shortfall}: {reason}")
+            # Недобор глубины — по маркерам самой обёртки: просили FLAC_24, и по
+            # КАЖДОМУ скачанному треку обёртка сказала «берём FLAC», а строк
+            # «FLAC_24 (24 бит)» нет вовсе. Файл лег на диск, поэтому `success`
+            # остаётся истиной — но зелёным он не чистый, флаг обязан дойти до
+            # человека (см. quality_shortfall в base.EngineResult). Настоящую
+            # битность файла проверит раннер замером (_deezer_measure_depth);
+            # движок утверждает только то, что видел в потоке.
+            if self._requested_bitrate == "flac24" and tracks_ok > 0:
+                hi_got = len(_RE_HIRES_GOT.findall(log_text))
+                hi_fb  = len(_RE_HIRES_FALLBACK.findall(log_text))
+                if hi_got == 0 and hi_fb >= tracks_ok:
+                    return EngineResult(True, tracks_ok=tracks_ok, tracks_err=0,
+                                        quality_actual="flac", quality_shortfall=True)
             return EngineResult(True, tracks_ok=tracks_ok, tracks_err=0)
         # «DATA_ERROR album::getData/track::getData» — Deezer отвечает, что данных
         # релиза для ЭТОГО аккаунта нет (снят, закрыт в стране аккаунта). ARL при
@@ -922,21 +1015,27 @@ class DeezerEngine(EngineBase):
                 r = await c.get(f"https://api.deezer.com/album/{album_id}")
                 a = r.json()
                 if a.get("error"):
-                    return {"error": a["error"].get("message", "Deezer error")}
-                # The EMBEDDED tracklist (a.tracks.data) omits track_position +
-                # disk_number, so multi-disc albums looked single-disc. The
-                # dedicated /album/{id}/tracks endpoint includes both — page
-                # through it so disc + per-disc numbering are correct.
-                raw, index = [], 0
-                while True:
-                    rt = await c.get(f"https://api.deezer.com/album/{album_id}/tracks",
-                                     params={"limit": 100, "index": index})
-                    jt = rt.json()
-                    data = jt.get("data", []) or []
-                    raw.extend(data)
-                    if not data or not jt.get("next") or index > 2000:
-                        break
-                    index += len(data)
+                    from ripster.metadata.deezer import fetch_gw_deezer
+                    gw_a = await fetch_gw_deezer("album", album_id)
+                    if not gw_a:
+                        return {"error": a["error"].get("message", "Deezer error")}
+                    a = gw_a
+                    raw = (a.get("tracks") or {}).get("data", [])
+                else:
+                    # The EMBEDDED tracklist (a.tracks.data) omits track_position +
+                    # disk_number, so multi-disc albums looked single-disc. The
+                    # dedicated /album/{id}/tracks endpoint includes both — page
+                    # through it so disc + per-disc numbering are correct.
+                    raw, index = [], 0
+                    while True:
+                        rt = await c.get(f"https://api.deezer.com/album/{album_id}/tracks",
+                                         params={"limit": 100, "index": index})
+                        jt = rt.json()
+                        data = jt.get("data", []) or []
+                        raw.extend(data)
+                        if not data or not jt.get("next") or index > 2000:
+                            break
+                        index += len(data)
             # Fallback to the embedded list if the tracks endpoint returned nothing.
             if not raw:
                 raw = (a.get("tracks") or {}).get("data", [])

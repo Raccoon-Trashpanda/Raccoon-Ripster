@@ -399,17 +399,107 @@ function _renderSearchCard(item, svc) {
       : escapeHtml(item.year || '');
     const hiresBadge = item.hires ? `<span style="font-size:8px;padding:1px 4px;border-radius:3px;background:rgba(255,214,10,.15);color:#ffd60a;font-weight:700;margin-left:3px">HI-RES</span>` : '';
 
-    const linkBtn = item.url
-      ? `<a href="${esc(item.url)}" title="${esc(item.url)}" onclick="event.preventDefault();event.stopPropagation();openExternal(this.href);return false" style="padding:5px 7px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;font-size:11px;color:var(--muted);text-decoration:none;display:flex;align-items:center;flex-shrink:0">↗</a>`
+    function _srCopy(txt) {
+      if (!txt) return;
+      const done = () => toast(t('toast.link_copied'), 'var(--green)');
+      const fb = () => {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = txt; ta.setAttribute('readonly', '');
+          ta.style.cssText = 'position:fixed;left:-9999px;opacity:0';
+          document.body.appendChild(ta); ta.select();
+          document.execCommand('copy'); document.body.removeChild(ta);
+          done();
+        } catch (e) {}
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(done).catch(fb);
+      } else fb();
+    }
+    window._srCopy = _srCopy;
+    window._srCloseMenus = function () {
+      document.querySelectorAll('.sr-card.rel-menu-open').forEach(c => c.classList.remove('rel-menu-open'));
+      document.querySelectorAll('body > .rel-menu[data-sr-portal], .sr-card .rel-menu').forEach(m => {
+        m.hidden = true;
+        m.style.top = ''; m.style.left = ''; m.style.right = ''; m.style.bottom = '';
+        if (m._srHome && m.parentNode !== m._srHome) m._srHome.appendChild(m);
+      });
+    };
+    window._srToggleMenu = function (el, ev) {
+      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+      const card = el && el.closest ? el.closest('.sr-card') : null;
+      if (!card) return false;
+      const m = card.querySelector('.rel-menu') || Array.from(document.querySelectorAll('body > .rel-menu[data-sr-portal]')).find(x => x._srHomeCard === card);
+      if (!m) return false;
+      const wasOpen = !m.hidden;
+      window._srCloseMenus();
+      if (!wasOpen) {
+        card.classList.add('rel-menu-open');
+        m._srHome = m.parentNode;
+        m._srHomeCard = card;
+        m.dataset.srPortal = '1';
+        document.body.appendChild(m);
+        m.hidden = false;
+        m.classList.remove('rel-menu--up', 'rel-menu--right');
+        if (window.innerWidth > 768) {
+          const anchor = (el.classList && el.classList.contains('sr-more-btn') ? el : card).getBoundingClientRect();
+          m.style.position = 'fixed';
+          m.style.zIndex = '99999';
+          let left = Math.min(anchor.left, window.innerWidth - 248);
+          left = Math.max(8, left);
+          let top = anchor.bottom + 6;
+          if (top + 220 > window.innerHeight) top = Math.max(8, anchor.top - 210);
+          m.style.left = left + 'px';
+          m.style.top = top + 'px';
+        }
+      }
+      return false;
+    };
+    if (!window._srMenuBound) {
+      window._srMenuBound = true;
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest || !e.target.closest('.rel-menu')) {
+          if (!e.target.closest || !e.target.closest('.sr-more-btn')) window._srCloseMenus();
+        } else if (e.target.closest('.rel-m-row') && !e.target.closest('.rel-m-row--wrap')) {
+          setTimeout(window._srCloseMenus, 120);
+        }
+      }, true);
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window._srCloseMenus(); });
+    }
+
+    const _moreBtn = `<button class="rel-more-btn sr-more-btn" onclick="return _srToggleMenu(this,event)" title="${esc(t('rl.more'))}" aria-label="${esc(t('rl.more'))}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>`;
+    const _followRow = (typeof afButton === 'function' && item.artist)
+      ? `<label class="rel-m-row rel-m-row--wrap" onclick="event.stopPropagation()">${afButton(item.artist, '')}<span>${esc(t('rl.m_follow'))}</span></label>`
       : '';
-    const copyBtn = item.url
-      ? `<button onclick="event.stopPropagation();navigator.clipboard.writeText('${escJ(item.url)}');toast(t('toast.link_copied'),'var(--green)')" title="${t('ck.copy_link')}" style="padding:5px 7px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;font-size:11px;color:var(--muted);cursor:pointer;flex-shrink:0">⎘</button>`
+    window._srSendToBot = async function (url, title, artist, service) {
+      if (!url) return;
+      try {
+        const q = (typeof resolveQuality === 'function' && service) ? resolveQuality(service) : '';
+        const r = await api('POST', '/api/bot/send-task', { url, title, artist, service, quality: q });
+        if (r && r.ok) toast('🤖 ' + t('toast.sent_to_bot'), 'var(--green)');
+        else toast((r && r.error) || t('toast.bot_not_linked'), 'var(--orange)');
+      } catch (e) {
+        toast(e.message || t('toast.bot_not_linked'), 'var(--orange)');
+      }
+    };
+    const _botRow = item.url
+      ? `<button type="button" class="rel-m-row" data-ic="🤖" onclick="event.stopPropagation();_srSendToBot('${escJ(item.url)}','${escJ(item.title)}','${escJ(item.artist)}','${escJ(item.service)}')">${esc(t('rl.m_send_bot'))}</button>`
       : '';
-    // «В любимые артисты» — тем же жестом, что и в радаре. Артист берётся из
-    // самой находки, поэтому имя не приходится набирать руками в другой вкладке.
-    const followBtn = (typeof afButton === 'function' && item.artist)
-      ? afButton(item.artist, 'padding:5px 7px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;font-size:11px;cursor:pointer;flex-shrink:0')
+    const _copyRow = item.url
+      ? `<button type="button" class="rel-m-row" data-ic="⎘" onclick="event.stopPropagation();_srCopy('${escJ(item.url)}')">${esc(t('ck.copy_link'))}</button>`
       : '';
+    const _extRow = item.url
+      ? `<a class="rel-m-row" data-ic="↗" href="${esc(item.url)}" onclick="event.preventDefault();event.stopPropagation();openExternal(this.href);return false">${esc(t('ck.open_on'))} ${esc((item.service || '').toUpperCase())}</a>`
+      : '';
+    function _srMenu(extraRows) {
+      const rows = (extraRows || '') + _followRow + _botRow + _copyRow + _extRow;
+      if (!rows) return '';
+      return `<div class="rel-menu" role="menu" hidden>${rows}</div>`;
+    }
+
+    const linkBtn = '';
+    const copyBtn = '';
+    const followBtn = '';
 
 
       // ── Beatport track card ─────────────────────────────────────
@@ -472,16 +562,17 @@ function _renderSearchCard(item, svc) {
       // ── Standard artist card ────────────────────────────────────
       if(item.type === 'artist') {
         return `
-          <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden;transition:border-color .15s;position:relative" onmouseover="this.style.borderColor='var(--red)'" onmouseout="this.style.borderColor='var(--border)'">
+          <div class="rel-card sr-card" oncontextmenu="return _srToggleMenu(this,event)" style="background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden;transition:border-color .15s;position:relative" onmouseover="this.style.borderColor='var(--red)'" onmouseout="this.style.borderColor='var(--border)'">
             ${cover}
             <div style="position:absolute;top:6px;right:6px;background:rgba(0,0,0,.7);color:#fff;font-size:9px;font-weight:700;padding:2px 6px;border-radius:4px;letter-spacing:.5px">${t('ck.artist_badge')}</div>
-            <div style="padding:8px 9px">
+            <div class="rel-body" style="padding:8px 9px">
               <div style="font-size:12px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${escJ(item.title)}">${escapeHtml(item.title)||'—'}</div>
               <div style="font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:7px">${escapeHtml(item.artist)||''}</div>
-              <div style="display:flex;gap:5px">
-                <button onclick="openArtistPage('${escJ(item.service)}','${escJ(item.id)}')" style="flex:1;padding:5px 0;background:var(--surface2);color:var(--muted);border:1px solid var(--border);border-radius:6px;font-size:10px;font-weight:600;cursor:pointer;font-family:var(--font)">→ ${t('ck.discography')}</button>
-                ${followBtn}${linkBtn}${copyBtn}
+              <div style="display:flex;gap:5px;align-items:center">
+                <button onclick="openArtistPage('${escJ(item.service)}','${escJ(item.id)}')" style="flex:1;padding:6px 0;background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:7px;font-size:11px;font-weight:600;cursor:pointer;font-family:var(--font)">→ ${t('ck.discography')}</button>
+                ${_moreBtn}
               </div>
+              ${_srMenu('')}
             </div>
           </div>`;
       }
@@ -502,10 +593,11 @@ function _renderSearchCard(item, svc) {
         const playOverlay = (canStream || _appleStream)
           ? `<div style="position:absolute;bottom:6px;right:6px;background:rgba(0,0,0,.72);border-radius:50%;width:32px;height:32px;display:flex;align-items:center;justify-content:center;font-size:13px;color:#fff;cursor:pointer;backdrop-filter:blur(6px);transition:transform .12s,background .12s" onclick="event.stopPropagation();${_playClick}" onmouseover="this.style.transform='scale(1.08)';this.style.background='var(--red)'" onmouseout="this.style.transform='';this.style.background='rgba(0,0,0,.72)'" title="${t('ck.listen_album')}">▶</div>`
           : '';
+        const _albumTracksRow = `<button type="button" class="rel-m-row" data-ic="☰" onclick="event.stopPropagation();openAlbumPage('${escJ(item.service)}','${escJ(item.id)}')">${esc(t('btn.tracks'))}</button>`;
         return `
-          <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden;transition:border-color .15s;position:relative" onmouseover="this.style.borderColor='var(--red)'" onmouseout="this.style.borderColor='var(--border)'">
+          <div class="rel-card sr-card" oncontextmenu="return _srToggleMenu(this,event)" style="background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden;transition:border-color .15s;position:relative" onmouseover="this.style.borderColor='var(--red)'" onmouseout="this.style.borderColor='var(--border)'">
             <div style="position:relative">${cover}${playOverlay}${_qualityBadges(item)}<div style="position:absolute;top:6px;left:6px;background:rgba(0,0,0,.65);color:rgba(255,255,255,.65);font-size:8px;font-weight:700;padding:2px 5px;border-radius:3px;letter-spacing:.4px;z-index:2">${typeTag}</div></div>
-            <div style="padding:8px 9px">
+            <div class="rel-body" style="padding:8px 9px">
               <div style="font-size:12px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${escJ(item.title)}">${escapeHtml(item.title)||'—'}${hiresBadge}</div>
               <div style="font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px${item.artist_id ? ';cursor:pointer' : ''}"
                 ${item.artist_id ? `onclick="event.stopPropagation();openArtistPage('${esc(item.service)}','${escJ(item.artist_id)}')" title="${t('ck.discography')}" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'"` : ''}>${escapeHtml(item.artist)||''}</div>
@@ -514,11 +606,11 @@ function _renderSearchCard(item, svc) {
                 <div style="font-size:10px;color:var(--muted2);flex:1">${dateFmt}</div>
                 ${tcLabel}
               </div>
-              <div style="display:flex;gap:4px">
-                <button onclick="searchAddToQueue('${escJ(item.url)}','${escJ(item.title)}','${escJ(item.artist)}')" style="flex:1;padding:5px 0;background:var(--red);color:#fff;border:none;border-radius:6px;font-size:10px;font-weight:700;cursor:pointer;font-family:var(--font)">⬇</button>
-                <button onclick="openAlbumPage('${escJ(item.service)}','${escJ(item.id)}')" style="padding:5px 8px;background:var(--surface2);color:var(--muted);border:1px solid var(--border);border-radius:6px;font-size:10px;font-weight:600;cursor:pointer;font-family:var(--font)" title="${t('btn.tracks')}">≡</button>
-                ${followBtn}${linkBtn}${copyBtn}
+              <div style="display:flex;gap:5px;align-items:center">
+                <button onclick="searchAddToQueue('${escJ(item.url)}','${escJ(item.title)}','${escJ(item.artist)}')" style="flex:1;padding:6px 0;background:var(--red);color:#fff;border:none;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--font)">${esc(t('btn.download'))}</button>
+                ${_moreBtn}
               </div>
+              ${_srMenu(_albumTracksRow)}
             </div>
           </div>`;
       }
@@ -533,21 +625,27 @@ function _renderSearchCard(item, svc) {
       const previewBtn = item.preview
         ? `<button onclick="event.stopPropagation();playPreview('${escJ(item.preview)}','${escJ(item.title)}','${escJ(item.artist)}','${escJ(item.cover||item.artworkUrl||'')}')" style="padding:4px 7px;background:rgba(255,255,255,.08);color:var(--text);border:1px solid var(--border);border-radius:6px;font-size:11px;cursor:pointer" title="${t('ck.sec30')}">▶30</button>`
         : '';
+      const _trkPlayRow = (canStream && item.id)
+        ? `<button type="button" class="rel-m-row" data-ic="▶" onclick="event.stopPropagation();playStreamTrack('${item.service}','${escJ(item.id)}','${escJ(item.title)}','${escJ(item.artist)}','${escJ(item.artworkUrl||item.cover||'')}')">${esc(t('ck.full_play'))}</button>`
+        : (item.preview
+          ? `<button type="button" class="rel-m-row" data-ic="▶" onclick="event.stopPropagation();playPreview('${escJ(item.preview)}','${escJ(item.title)}','${escJ(item.artist)}','${escJ(item.cover||item.artworkUrl||'')}')">${esc(t('ck.sec30'))}</button>`
+          : '');
       return `
-        <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden;transition:border-color .15s;position:relative" onmouseover="this.style.borderColor='${svcColor}'" onmouseout="this.style.borderColor='var(--border)'">
+        <div class="rel-card sr-card" oncontextmenu="return _srToggleMenu(this,event)" style="background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden;transition:border-color .15s;position:relative" onmouseover="this.style.borderColor='${svcColor}'" onmouseout="this.style.borderColor='var(--border)'">
           <div onclick="searchAddToQueue('${escJ(item.url)}','${escJ(item.title)}','${escJ(item.artist)}')" style="cursor:pointer;position:relative">${cover}
             ${svcLabel ? `<div style="position:absolute;top:6px;left:6px;background:rgba(0,0,0,.72);color:${svcColor};font-size:8px;font-weight:700;padding:2px 5px;border-radius:3px;letter-spacing:.4px;backdrop-filter:blur(4px)">${esc(svcLabel)}</div>` : ''}
             ${_qualityBadges(item)}
           </div>
-          <div style="padding:8px 9px">
+          <div class="rel-body" style="padding:8px 9px">
             <div style="font-size:12px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer" onclick="searchAddToQueue('${escJ(item.url)}','${escJ(item.title)}','${escJ(item.artist)}')" title="${escJ(item.title)}">${escapeHtml(item.title)||'—'}</div>
             <div style="font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px">${item.artist_id
               ? `<span style="cursor:pointer" onclick="event.stopPropagation();openArtistPage('${esc(item.service)}','${escJ(item.artist_id)}')" title="${t('ck.discography')}" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${escapeHtml(item.artist)||''}</span>`
               : escapeHtml(item.artist||'')}${dateFmt ? ' · '+dateFmt : ''}</div>
-            <div style="display:flex;gap:4px">
-              <button onclick="searchAddToQueue('${escJ(item.url)}','${escJ(item.title)}','${escJ(item.artist)}')" style="flex:1;padding:4px 0;background:var(--red);color:#fff;border:none;border-radius:6px;font-size:10px;font-weight:700;cursor:pointer;font-family:var(--font)">⬇</button>
-              ${playFull}${previewBtn}${followBtn}${linkBtn}${copyBtn}
+            <div style="display:flex;gap:5px;align-items:center">
+              <button onclick="searchAddToQueue('${escJ(item.url)}','${escJ(item.title)}','${escJ(item.artist)}')" style="flex:1;padding:6px 0;background:var(--red);color:#fff;border:none;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--font)">${esc(t('btn.download'))}</button>
+              ${_moreBtn}
             </div>
+            ${_srMenu(_trkPlayRow)}
           </div>
         </div>`;
 }
@@ -1119,6 +1217,8 @@ function _albumPubwChecked(){
 async function albumAddAll(){
   const {album} = Detail.currentAlbum;
   if(!album?.url){ toast(t('t.no_alb_url'),'var(--red)'); return; }
+  // Веб-гость + Qobuz/Deezer → весь альбом прямо в устройство, мимо очереди.
+  if (typeof _tryGuestDirect === 'function' && _tryGuestDirect(album.url)) return;
   const body = {url: album.url, quality: resolveQuality(detectSvcFromUrl(album.url) || 'apple'), title: album.title, artist: album.artist};
   if(_albumPubwChecked()) body.public_wrapper = true;
   const r = await api('POST', '/api/queue/add', body);

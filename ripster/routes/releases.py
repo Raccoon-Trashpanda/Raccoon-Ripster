@@ -25,7 +25,8 @@ import json
 from datetime import datetime, timedelta
 
 import httpx
-from fastapi import APIRouter
+from contextvars import ContextVar
+from fastapi import APIRouter, Request
 
 from ripster import artist_xref as _xref
 from ripster import artist_identity as _ident
@@ -59,13 +60,16 @@ def install(app, ctx) -> None:
 
 
 # ── Releases cache (serve-stale-while-revalidate) ─────────────────────────────
-# Радар фан-аутит сотни артистов из вишлиста → живой скан 50–70 с. Через туннель
-# ответ режется пустым 502 на ~10.8 с → ПУСТОЙ радар, хотя релизы есть. Поэтому
-# отдаём последний кэш МГНОВЕННО, а устаревший обновляем в фоне. force=1 всегда
-# гонит живой скан. Кэш переживает рестарт. Кэшируем только ok-результаты.
+# Радар фан-аутит сотни артистов из вишлиста → живой скан 50–70 с (замер
+# 13.11.2026: qobuz 50 с, deezer 69 с). Через туннель (телефон) ответ режется
+# пустым 502 на ~10.8 с → владелец видит ПУСТОЙ радар, хотя релизы есть. Поэтому
+# отдаём последний кэш МГНОВЕННО (туннель-безопасно), а устаревший обновляем в
+# фоне. force=1 (кнопка «обновить» на десктопе, где можно подождать) всегда гонит
+# живой скан. Кэш переживает рестарт (диск). Кэшируем только ok-результаты —
+# ошибка токена не должна залипать.
 _REL_CACHE: dict = {}
 _REL_CACHE_FILE = None
-_REL_CACHE_TTL = 20 * 60
+_REL_CACHE_TTL = 20 * 60          # 20 мин — радар не ежесекундная вещь
 # Фоновое обновление уступает идущим загрузкам (общая квота каталогов — см.
 # runner.downloads_running). Устаревший кэш отдаётся как обычно; совсем старый
 # (> _BG_MAX_DEFER × TTL) обновляется всё равно — иначе на вечно занятом сервере
@@ -101,51 +105,260 @@ def _rel_cache_save() -> None:
         print(f"[radar] releases cache save error: {e}", flush=True)
 
 
-async def _cached_releases(service: str, days: int, force: bool, run):
-    """Отдать кэш мгновенно (туннель-безопасно), устаревший обновить в фоне."""
+# ── Per-tenant radar (Phase 3, MVP) ───────────────────────────────────────────
+# Владелец → модульные глобалы, путь БАЙТ-В-БАЙТ как раньше (tenant = None: все
+# геттеры ниже возвращают owner-дефолт, ветка кэша owner-идентична).
+# Гость → свой вишлист (guests/<id>/watchlist.json), БЕЗ подписок аккаунта
+# владельца (это чужие артисты — утечка), свой кэш ТОЛЬКО в памяти (на диск не
+# льём, иначе owner-save утащил бы гостевые ключи в releases_cache.json),
+# on-demand (без фонового рефреша).
+#
+# ЧЬИМИ ТОКЕНАМИ сканирует гость (то же правило, что у Apple-реле, relay._forward_cfg):
+#   "own"  — гость задал СВОЙ токен сервиса в «Моих токенах» (guest_tokens) → скан
+#            идёт его учёткой, и его же подписки (избранные артисты) тоже читаются —
+#            это его данные. Нагрузка ложится на ЕГО аккаунт, не на владельца.
+#   "ours" — своего токена нет, но гость премиум (или легаси-ссылка владельца без
+#            guest_uid) → токены владельца, подписки владельца НЕ читаются, и
+#            действуют потолок вишлиста + троттлинг force (бан бьёт по владельцу).
+#   "none" — free-гость без своего токена → сервис не сканируем вовсе (честный
+#            ответ need_own_token), токены владельца не трогаем.
+_GT_TO_CFG = {"deezer": {"deezer-arl": "deezer-arl"},
+              "qobuz":  {"qobuz-token": "qobuz-auth-token", "qobuz-app-id": "qobuz-app-id"},
+              "tidal":  {"tidal-token": "tidal-token"}}
+#: ключи-«личность» аккаунта владельца: при своём токене гостя их вычищаем, иначе
+#: скан гостя на его токене мог бы обратиться к id владельца.
+_OWNER_IDENTITY_KEYS = {"tidal": ("tidal-user-id",), "qobuz": ("qobuz-user-id",),
+                        "deezer": ("deezer-user-id",)}
+
+
+class _RadarTenant:
+    __slots__ = ("watchlist", "save", "base_dir", "prefix", "disk", "modes", "cfg")
+
+    def __init__(self, watchlist, save, base_dir, prefix, disk, modes=None, cfg=None):
+        self.watchlist = watchlist; self.save = save; self.base_dir = base_dir
+        self.prefix = prefix; self.disk = disk
+        self.modes = modes or {}; self.cfg = cfg
+
+_radar_tenant: ContextVar = ContextVar("radar_tenant", default=None)
+_REL_CACHE_GUEST: dict = {}          # гостевой кэш — только память, НЕ на диск
+
+def _cur_wl() -> list:
+    t = _radar_tenant.get();  return _watchlist if t is None else (t.watchlist or [])
+def _cur_save():
+    t = _radar_tenant.get();  return _save_watchlist if t is None else t.save
+def _cur_base():
+    t = _radar_tenant.get();  return _base_dir if t is None else t.base_dir
+def _cur_mode(service: str) -> str:
+    t = _radar_tenant.get();  return "owner" if t is None else t.modes.get(service, "none")
+def _cur_subs(service: str) -> bool:
+    """Читать ли подписки аккаунта: владелец — да; гость — только СВОЕЙ учёткой."""
+    return _cur_mode(service) in ("owner", "own")
+def _cur_cfg() -> dict:
+    t = _radar_tenant.get()
+    return _config if (t is None or t.cfg is None) else t.cfg
+def _cur_has_creds(service: str) -> bool:
+    if _radar_tenant.get() is None:
+        return _xref.has_credentials(service)
+    c = _cur_cfg() or {}
+    if service == "tidal":
+        return bool(str(c.get("tidal-token") or "").strip())
+    if service == "qobuz":
+        return bool(str(c.get("qobuz-auth-token") or "").strip())
+    return service == "deezer"
+def _cur_disk() -> bool:
+    t = _radar_tenant.get();  return True if t is None else bool(t.disk)
+def _cur_prefix() -> str:
+    t = _radar_tenant.get();  return "" if t is None else t.prefix
+def _cache_store() -> dict:
+    return _REL_CACHE if _radar_tenant.get() is None else _REL_CACHE_GUEST
+
+def _resolve_radar_tenant(request):
+    """None → владелец (глобалы, байт-в-байт). Иначе арендатор (гость/аноним)."""
+    try:
+        from ripster.tenant import tenant_id, tenant_root, TENANT_OWNER
+        from ripster import tenant_store
+    except Exception:                                             # noqa: BLE001
+        return None
+    try:
+        tid = tenant_id(request)
+    except Exception:                                             # noqa: BLE001
+        tid = None
+    if tid == TENANT_OWNER:
+        return None
+    if tid is None:                     # аноним: радара нет — пусто, ничего не пишем
+        return _RadarTenant([], (lambda _it: None), _base_dir, "anon:", False)
+    wl = tenant_store.load_json(request, _base_dir, "watchlist.json", [])
+    if not isinstance(wl, list):
+        wl = []
+    from ripster import guest_identity as _gi
+    _gi.hydrate(wl, _base_dir)            # личности артистов — из общего кэша гостей
+    def _save(items):
+        try:
+            # в кабинет — только строки; identity → общий кэш (guest_identity)
+            tenant_store.save_json(request, _base_dir, "watchlist.json",
+                                   _gi.strip(items, _base_dir))
+        except Exception: pass                                    # noqa: BLE001
+    try: groot = tenant_root(request, _base_dir)
+    except Exception: groot = _base_dir                           # noqa: BLE001
+    modes, cfg = _guest_token_plan(request)
+    # Отпечаток вишлиста — в ключ кэша: иначе гость, добавивший артиста, ещё 20 минут
+    # получал закэшированную пустоту прежнего списка («проверено 0», живая проверка
+    # 22.11.2026). Режим токенов тоже: свой токен ≠ наш — разные ленты.
+    import hashlib as _hl
+    _fp_src = "|".join(sorted(f"{e.get('kind','')}:{e.get('service','')}:{e.get('artist_id','')}:"
+                              f"{str(e.get('name','')).strip().lower()}"
+                              for e in wl if isinstance(e, dict)))
+    _fp_src += "#" + ",".join(f"{k}={v}" for k, v in sorted(modes.items()))
+    fp = _hl.sha1(_fp_src.encode("utf-8")).hexdigest()[:10]
+    return _RadarTenant(wl, _save, groot, f"{tid}:{fp}:", False, modes, cfg)
+
+
+def _guest_link(request):
+    from ripster.tenant import get_manager
+    gm = get_manager()
+    sid = gm.get_session_id_from_request(request)
+    return (gm.get_session(sid) if sid else None) or {}, sid
+
+
+def _guest_token_plan(request):
+    """→ (modes{service: own|ours|none}, cfg-копия с токенами гостя).
+    Любой сбой распознавания — безопасно: "none" (токены владельца не трогаем)."""
+    modes = {s: "none" for s in _GT_TO_CFG}
+    try:
+        link, sid = _guest_link(request)
+    except Exception:                                             # noqa: BLE001
+        return modes, None
+    uid = str(link.get("guest_uid") or link.get("token") or sid or "")
+    try:
+        from ripster import guest_tokens as _gt
+        own = _gt.get_tokens(uid) if uid else {}
+    except Exception:                                             # noqa: BLE001
+        own = {}
+    guid = str(link.get("guest_uid") or "").strip()
+    if not guid:
+        fallback = "ours"          # легаси-ссылка владельца: как раньше, наши учётки
+    else:
+        try:
+            from ripster import cabinet
+            fallback = "ours" if cabinet.standing(guid) == "premium" else "none"
+        except Exception:                                         # noqa: BLE001
+            fallback = "none"
+    cfg = dict(_config or {})
+    for svc, fmap in _GT_TO_CFG.items():
+        primary = next(iter(fmap))
+        if str((own or {}).get(primary) or "").strip():
+            modes[svc] = "own"
+            for cfg_k in fmap.values():      # токен/app-id владельца с гостевым не смешиваем
+                cfg.pop(cfg_k, None)
+            for gk, cfg_k in fmap.items():
+                v = str((own or {}).get(gk) or "").strip()
+                if v:
+                    cfg[cfg_k] = v
+            for k in _OWNER_IDENTITY_KEYS.get(svc, ()):
+                cfg.pop(k, None)
+        else:
+            modes[svc] = fallback
+            if fallback == "none":
+                for cfg_k in fmap.values():
+                    cfg.pop(cfg_k, None)
+    return modes, cfg
+
+# Гость сканирует ТОКЕНАМИ ВЛАДЕЛЬЦА → бан сервиса бьёт по владельцу. Поэтому:
+# в скан идёт не больше _GUEST_SCAN_CAP записей вишлиста, а force гостя
+# уважается не чаще раза в _GUEST_FORCE_MIN_S (иначе F5 = скан на каждый клик).
+_GUEST_SCAN_CAP = 150
+_GUEST_FORCE_MIN_S = 120
+
+def _guest_force_ok(service: str, days: int) -> bool:
     import time as _time
-    key = f"{service}:{days}"
-    ent = _REL_CACHE.get(key)
+    ent = _REL_CACHE_GUEST.get(f"{_cur_prefix()}{service}:{days}")
+    if not ent:
+        return True
+    return (_time.time() - float(ent.get("at", 0))) >= _GUEST_FORCE_MIN_S
+
+async def _radar_route(request, service: str, days: int, force: int, run):
+    """Поставить tenant-контекст на время запроса и снять после."""
+    tok = _radar_tenant.set(_resolve_radar_tenant(request))
+    try:
+        f = bool(force)
+        if _radar_tenant.get() is not None:
+            if _cur_mode(service) == "none":
+                return {"ok": False, "releases": [], "reason": "need_own_token",
+                        "service": service,
+                        "error_key": "err.radar_need_own_token",
+                        "error_args": {"service": service},
+                        "error": (f"Для радара {service} нужен свой токен сервиса "
+                                  f"(«Мои токены») или премиум-ключ")}
+            if f and not _guest_force_ok(service, days):
+                f = False
+        return await _cached_releases(service, days, f, run)
+    finally:
+        _radar_tenant.reset(tok)
+
+
+async def _cached_releases(service: str, days: int, force: bool, run):
+    """Отдать кэш мгновенно (туннель-безопасно), устаревший обновить в фоне.
+
+    `run` — корутина-фабрика без аргументов: делает живой скан, возвращает dict
+    вида {"ok": bool, "releases": [...], ...}. Кэшируем только ok=True.
+
+    Владелец (tenant=None, disk=True): поведение прежнее — свежий кэш отдаём,
+    устаревший отдаём сразу и обновляем в ФОНЕ (SWR), кладём на диск. Гость
+    (disk=False): свежий кэш из памяти, устаревший пересканируем СИНХРОННО
+    (без фона и диска) — радар гостя on-demand и редкий.
+    """
+    import time as _time
+    store = _cache_store()
+    owner = _cur_disk()
+    key = f"{_cur_prefix()}{service}:{days}"
+    ent = store.get(key)
     now = _time.time()
     if ent and not force and isinstance(ent.get("data"), dict) and ent["data"].get("ok"):
         age = now - float(ent.get("at", 0))
-        if (age > _REL_CACHE_TTL and key not in _rel_refreshing
-                and not (_downloads_busy() and age < _BG_MAX_DEFER * _REL_CACHE_TTL)):
-            _rel_refreshing.add(key)
+        if owner:
+            if (age > _REL_CACHE_TTL and key not in _rel_refreshing
+                    and not (_downloads_busy() and age < _BG_MAX_DEFER * _REL_CACHE_TTL)):
+                _rel_refreshing.add(key)
 
-            async def _bg():
-                try:
-                    fresh = await run()
-                    if fresh.get("ok"):
-                        _REL_CACHE[key] = {"at": _time.time(), "data": fresh}
-                        _rel_cache_save()
-                except Exception as e:                            # noqa: BLE001
-                    print(f"[radar] {service} bg refresh error: {e}", flush=True)
-                finally:
-                    _rel_refreshing.discard(key)
+                async def _bg():
+                    try:
+                        fresh = await run()
+                        if fresh.get("ok"):
+                            store[key] = {"at": _time.time(), "data": fresh}
+                            _rel_cache_save()
+                    except Exception as e:                        # noqa: BLE001
+                        print(f"[radar] {service} bg refresh error: {e}", flush=True)
+                    finally:
+                        _rel_refreshing.discard(key)
 
-            asyncio.create_task(_bg())
-        return {**ent["data"], "cached": True, "cache_age": int(age)}
+                asyncio.create_task(_bg())
+            return {**ent["data"], "cached": True, "cache_age": int(age)}
+        # Гость: свежий отдаём, устаревший — вниз на синхронный пересскан (но пока
+        # идут загрузки и кэш не совсем старый — тоже отдаём: квота общая).
+        if age <= _REL_CACHE_TTL or (_downloads_busy() and age < _BG_MAX_DEFER * _REL_CACHE_TTL):
+            return {**ent["data"], "cached": True, "cache_age": int(age)}
+    # Холодный кэш или force (или устаревший гостевой) — живой скан.
     res = await run()
     if isinstance(res, dict) and res.get("ok"):
-        _REL_CACHE[key] = {"at": now, "data": res}
-        _rel_cache_save()
+        store[key] = {"at": now, "data": res}
+        if owner:
+            _rel_cache_save()
     return res
 
 
 @router.get("/api/releases/qobuz")
-async def qobuz_releases(days: int = 30, force: int = 0):
-    return await _cached_releases("qobuz", days, bool(force), lambda: _scan_qobuz(days))
+async def qobuz_releases(request: Request, days: int = 30, force: int = 0):
+    return await _radar_route(request, "qobuz", days, force, lambda: _scan_qobuz(days))
 
 
 @router.get("/api/releases/tidal")
-async def tidal_releases(days: int = 30, force: int = 0):
-    return await _cached_releases("tidal", days, bool(force), lambda: _scan_tidal(days))
+async def tidal_releases(request: Request, days: int = 30, force: int = 0):
+    return await _radar_route(request, "tidal", days, force, lambda: _scan_tidal(days))
 
 
 @router.get("/api/releases/deezer")
-async def deezer_releases(days: int = 30, force: int = 0):
-    return await _cached_releases("deezer", days, bool(force), lambda: _scan_deezer(days))
+async def deezer_releases(request: Request, days: int = 30, force: int = 0):
+    return await _radar_route(request, "deezer", days, force, lambda: _scan_deezer(days))
 
 
 async def _identity_door(releases: list, service: str) -> list:
@@ -167,8 +380,8 @@ async def _identity_door(releases: list, service: str) -> list:
         await _anchor.evidence(releases)
     except Exception as e:                                 # noqa: BLE001
         print(f"[releases] {service}: обогащение карточек: {e}", flush=True)
-    return _ident.feed_filter(releases, _watchlist or [], _base_dir,
-                              _save_watchlist)
+    return _ident.feed_filter(releases, _cur_wl() or [], _cur_base(),
+                              _cur_save())
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -200,16 +413,16 @@ def _cutoff(days: int) -> str:
     return (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
 
 def _qobuz_app_id() -> str:
-    return (_config.get("qobuz-app-id") or "").strip() or "312369995"
+    return (_cur_cfg().get("qobuz-app-id") or "").strip() or "312369995"
 
 def _qobuz_token() -> str:
-    return (_config.get("qobuz-auth-token") or "").strip()
+    return (_cur_cfg().get("qobuz-auth-token") or "").strip()
 
 def _tidal_token() -> str:
-    return (_config.get("tidal-token") or "").strip()
+    return (_cur_cfg().get("tidal-token") or "").strip()
 
 def _tidal_country() -> str:
-    return (_config.get("tidal-country") or "US").strip().upper() or "US"
+    return (_cur_cfg().get("tidal-country") or "US").strip().upper() or "US"
 
 def _tidal_cover(uuid: str, size: int = 320) -> str:
     if not uuid:
@@ -226,7 +439,8 @@ def _decode_jwt(token: str) -> dict:
     except Exception:
         return {}
 
-async def _watchlist_artists(service: str, artists: list) -> list[dict]:
+async def _watchlist_artists(service: str, artists: list,
+                             include_same_service: bool = False) -> list[dict]:
     """Дополнить подписки сервиса теми, за кем следят в ДРУГИХ сервисах.
 
     Смысл ровно один: релиз должен искаться там, где он появляется раньше, а не
@@ -245,26 +459,46 @@ async def _watchlist_artists(service: str, artists: list) -> list[dict]:
     Grey»). Привязка идёт по чуть-чуть на скане, в темпе радара; подтверждённое
     не протухает.
     """
-    if (_config or {}).get("radar-cross-service") is False:
+    if (_cur_cfg() or {}).get("radar-cross-service") is False:
         return []
-    if not _xref.has_credentials(service):
+    if not _cur_has_creds(service):
         return []
 
     have = {str(a.get("id")) for a in (artists or [])}
-    entries = [e for e in (_watchlist or [])
+    # Владелец: same-service артисты УЖЕ в подписках аккаунта → их из вишлиста не
+    # добавляем (include_same_service=False). Гость: подписок нет вовсе, поэтому
+    # берём ВСЕ записи вишлиста, включая этот же сервис (include_same_service=True).
+    _wl = _cur_wl()
+    entries = [e for e in (_wl or [])
                if e.get("kind") != "label" and str(e.get("name") or "").strip()
-               and (e.get("service") or "apple") != service]
+               and (include_same_service or (e.get("service") or "apple") != service)]
+    if _radar_tenant.get() is not None:
+        entries = entries[:_GUEST_SCAN_CAP]      # гость: потолок на скан
     if not entries:
         return []
 
     # Имя здесь только находит кандидатов; в скан уходит id, подтверждённый
     # общими работами подписки и витрины.
-    if await _ident.bind_pass(entries, None, _config,
-                              spotify_state=(_ident.load_spotify_state(_base_dir)
-                                             if _base_dir else None)) and _save_watchlist:
-        _save_watchlist(_watchlist)
+    _save = _cur_save()
+    if await _ident.bind_pass(entries, None, _cur_cfg(),
+                              spotify_state=(_ident.load_spotify_state(_cur_base())
+                                             if _cur_base() else None)) and _save:
+        _save(_wl)
 
     found = _ident.confirmed_map(entries, service)
+    if _radar_tenant.get() is not None:
+        # Гость: подписок аккаунта у него нет (или они на чужой учётке), поэтому
+        # запись вишлиста, заведённая В ЭТОМ ЖЕ сервисе с его id, — и есть
+        # подписка. Id выбран в самом каталоге сервиса, это не «имя», а личность,
+        # подтверждать её через другие витрины не нужно. Без этого гость,
+        # добавивший deadmau5 в Deezer с id 160, получал «проверено 0 артистов»
+        # (живая проверка 22.11.2026).
+        for e in entries:
+            nm = str(e.get("name") or "").strip()
+            aid = str(e.get("artist_id") or "").strip()
+            if (nm and aid and nm not in found
+                    and (e.get("service") or "apple") == service):
+                found[nm] = {"id": aid, "name": e.get("name", "")}
     if len(entries) > len(found):
         print(f"[radar] {service}: {len(entries) - len(found)} of {len(entries)} "
               f"watchlist artists have no confirmed id - skipped: a name is not "
@@ -285,7 +519,7 @@ async def _tidal_user_id() -> str:
     uid = str(_decode_jwt(token).get("uid", "") or "")
     if uid:
         return uid
-    return (_config.get("tidal-user-id") or "").strip()
+    return (_cur_cfg().get("tidal-user-id") or "").strip()
 
 
 # ── Qobuz ─────────────────────────────────────────────────────────────────────
@@ -343,7 +577,7 @@ async def _scan_qobuz(days: int = 30):
         artists: list[dict] = []
         async with httpx.AsyncClient(timeout=_TIMEOUT) as c:
             offset = 0
-            while True:
+            while _cur_subs("qobuz"):   # гость: подписки только СВОЕЙ учёткой
                 r = await _get_retry(c, f"{_QOBUZ_API}/favorite/getUserFavorites",
                     params={"type": "artists", "limit": 50, "offset": offset, "app_id": app_id},
                     headers=headers)
@@ -361,7 +595,8 @@ async def _scan_qobuz(days: int = 30):
                     break
                 offset += 50
 
-        artists += await _watchlist_artists("qobuz", artists)
+        artists += await _watchlist_artists("qobuz", artists,
+                                            include_same_service=_radar_tenant.get() is not None)
         if not artists:
             return {"ok": True, "releases": [], "artists_checked": 0}
 
@@ -425,10 +660,13 @@ async def _tidal_fetch_artist(sem: asyncio.Semaphore, c: httpx.AsyncClient,
             items: list[dict] = []
             offset = 0
             while True:
+                from ripster import tidal_cooldown as _tcd
+                if _tcd.active():
+                    break                       # бан пойман другим запросом — дальше не идём
                 r = await _get_retry(c, f"{_TIDAL_API}/artists/{artist['id']}/albums",
                     params={"limit": 100, "offset": offset, "countryCode": cc, "filter": "ALL"},
                     headers=hdr, tries=2)
-                if r.status_code != 200:
+                if _tcd.note_response(r) or r.status_code != 200:
                     break
                 page = r.json().get("items") or []
                 items.extend(page)
@@ -470,7 +708,17 @@ async def _tidal_fetch_artist(sem: asyncio.Semaphore, c: httpx.AsyncClient,
             return []
 
 
+_TIDAL_CONCURRENCY = 3     # 10 разом на 351 артиста выжигали токен: 429 на ~5 ч (22.11)
+
+
 async def _scan_tidal(days: int = 30):
+    from ripster import tidal_cooldown as _tcd
+    if _tcd.active():
+        # Бан Tidal: не долбим (продлили бы), честно отдаём причину; кэш ленты цел.
+        return {"ok": False, "error_key": "err.tidal_rate_limited",
+                "error_args": {"until": _tcd.until_hhmm()},
+                "error": f"Tidal временно ограничил запросы (до {_tcd.until_hhmm()})",
+                "releases": []}
     token = _tidal_token()
     if not token:
         return {"ok": False, "error_key": "err.tidal_no_token", "error": "Tidal token не настроен (Settings → Tidal)", "releases": []}
@@ -488,7 +736,7 @@ async def _scan_tidal(days: int = 30):
         artists: list[dict] = []
         async with httpx.AsyncClient(timeout=_TIMEOUT) as c:
             offset = 0
-            while True:
+            while _cur_subs("tidal"):   # гость: подписки только СВОЕЙ учёткой
                 r = await _get_retry(c, f"{_TIDAL_API}/users/{user_id}/favorites/artists",
                     params={"limit": 100, "offset": offset, "countryCode": cc},
                     headers=hdr)
@@ -511,7 +759,8 @@ async def _scan_tidal(days: int = 30):
 
         # Служебный Tidal-аккаунт держат ради новозеландской витрины, а не ради
         # подписок — их там ноль. Без этой строки источник всегда пуст.
-        artists += await _watchlist_artists("tidal", artists)
+        artists += await _watchlist_artists("tidal", artists,
+                                            include_same_service=_radar_tenant.get() is not None)
         if not artists:
             return {"ok": True, "releases": [], "artists_checked": 0}
 
@@ -526,7 +775,7 @@ async def _scan_tidal(days: int = 30):
         step = max(1, total // 20)
 
         async with httpx.AsyncClient(timeout=_TIMEOUT, limits=httpx.Limits(max_connections=20)) as c:
-            sem = asyncio.Semaphore(_CONCURRENCY)
+            sem = asyncio.Semaphore(_TIDAL_CONCURRENCY)
 
             async def _fetch_one(artist: dict) -> list[dict]:
                 result = await _tidal_fetch_artist(sem, c, artist, cc, hdr, cutoff)
@@ -570,15 +819,23 @@ async def _scan_tidal(days: int = 30):
 # BBC и SoundCloud уже были. ARL — это полноценная сессия аккаунта, и любимые
 # артисты читаются из неё напрямую, без отдельного OAuth.
 
-async def _deezer_user_id(arl: str) -> str:
+async def _deezer_user_session(arl: str) -> tuple[str, str]:
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT, cookies={"arl": arl}) as c:
             r = await c.post("https://www.deezer.com/ajax/gw-light.php",
                              params={"method": "deezer.getUserData",
                                      "api_version": "1.0", "api_token": ""})
-        return str((((r.json() or {}).get("results") or {}).get("USER") or {}).get("USER_ID") or "")
+        res = (r.json() or {}).get("results") or {}
+        uid = str((res.get("USER") or {}).get("USER_ID") or "")
+        tok = str(res.get("checkForm") or "")
+        return uid, tok
     except Exception:
-        return ""
+        return "", ""
+
+
+async def _deezer_user_id(arl: str) -> str:
+    uid, _ = await _deezer_user_session(arl)
+    return uid
 
 
 # Публичный API Deezer: 50 запросов за 5 с, превышение приходит как HTTP 200 с
@@ -611,13 +868,56 @@ async def _deezer_get_json(c: httpx.AsyncClient, url: str, **kw) -> dict:
 
 
 async def _deezer_fetch_artist(sem: asyncio.Semaphore, c: httpx.AsyncClient,
-                               artist: dict, cutoff: str) -> list[dict]:
+                               artist: dict, cutoff: str,
+                               gw_token: str = "") -> list[dict]:
     global _dz_quota_failed
     async with sem:
         try:
             aid = str(artist.get("id") or "")
             if not aid:
                 return []
+            # Prefer authenticated gw-light.php when gw_token is available:
+            # avoids public API quota (code 4) and sees NZ/early storefront releases.
+            if gw_token:
+                try:
+                    rg = await c.post(
+                        "https://www.deezer.com/ajax/gw-light.php",
+                        params={"method": "album.getDiscography", "api_version": "1.0", "api_token": gw_token},
+                        json={"art_id": aid, "filter_role_id": [0, 5], "lang": "en",
+                              "nb": 40, "nb_songs": 0, "start": 0},
+                    )
+                    if rg.status_code == 200:
+                        items = ((rg.json() or {}).get("results") or {}).get("data") or []
+                        if items:
+                            out = []
+                            _type_map = {"0": "single", "1": "album", "2": "compilation", "3": "ep"}
+                            for alb in items:
+                                date = str(alb.get("DIGITAL_RELEASE_DATE") or alb.get("PHYSICAL_RELEASE_DATE") or "")[:10]
+                                if not date or date < cutoff:
+                                    continue
+                                alb_id = str(alb.get("ALB_ID") or "")
+                                if not alb_id:
+                                    continue
+                                pic = str(alb.get("ALB_PICTURE") or "")
+                                cover = f"https://e-cdns-images.dzcdn.net/images/cover/{pic}/250x250-000000-80-0-0.jpg" if pic else ""
+                                rt = _type_map.get(str(alb.get("TYPE") or "1"), "album")
+                                out.append({
+                                    "id":      f"dz{alb_id}",
+                                    "title":   alb.get("ALB_TITLE", ""),
+                                    "artist":  artist.get("name", ""),
+                                    "type":    rt,
+                                    "date":    date, "year": date[:4],
+                                    "tracks":  alb.get("NUMBER_TRACK"),
+                                    "label":   str(alb.get("LABEL_NAME") or ""),
+                                    "cover":   cover,
+                                    "url":     f"https://www.deezer.com/album/{alb_id}",
+                                    "artist_id": aid,
+                                    "service": "deezer",
+                                })
+                            return out
+                except Exception:
+                    pass
+
             j = await _deezer_get_json(c, f"https://api.deezer.com/artist/{aid}/albums",
                                        params={"limit": 50})
             if isinstance(j.get("error"), dict):
@@ -655,11 +955,11 @@ async def _deezer_fetch_artist(sem: asyncio.Semaphore, c: httpx.AsyncClient,
 
 
 async def _scan_deezer(days: int = 30):
-    arl = (_config.get("deezer-arl") or "").strip() if _config else ""
+    arl = (_cur_cfg().get("deezer-arl") or "").strip() if _cur_cfg() else ""
     if not arl:
         return {"ok": False, "error_key": "err.deezer_no_arl", "error": "Deezer ARL не настроен (Settings → Deezer)", "releases": []}
 
-    uid = await _deezer_user_id(arl)
+    uid, gw_token = await _deezer_user_session(arl)
     if not uid:
         return {"ok": False, "error_key": "err.deezer_arl_invalid", "error": "Deezer: ARL недействителен или истёк — обнови его в Settings.",
                 "releases": []}
@@ -669,7 +969,7 @@ async def _scan_deezer(days: int = 30):
         artists: list[dict] = []
         async with httpx.AsyncClient(timeout=_TIMEOUT) as c:
             index = 0
-            while True:
+            while _cur_subs("deezer"):   # гость: подписки только СВОЕЙ учёткой
                 j = await _deezer_get_json(c, f"https://api.deezer.com/user/{uid}/artists",
                                            params={"limit": 100, "index": index})
                 if j.get("error"):
@@ -681,7 +981,8 @@ async def _scan_deezer(days: int = 30):
                     break
                 index += 100
 
-        artists += await _watchlist_artists("deezer", artists)
+        artists += await _watchlist_artists("deezer", artists,
+                                            include_same_service=_radar_tenant.get() is not None)
         if not artists:
             return {"ok": True, "releases": [], "artists_checked": 0}
 
@@ -695,11 +996,12 @@ async def _scan_deezer(days: int = 30):
         step = max(1, total // 20)
 
         async with httpx.AsyncClient(timeout=_TIMEOUT,
+                                     cookies={"arl": arl},
                                      limits=httpx.Limits(max_connections=20)) as c:
             sem = asyncio.Semaphore(_CONCURRENCY)
 
             async def _fetch_one(a: dict) -> list[dict]:
-                res = await _deezer_fetch_artist(sem, c, a, cutoff)
+                res = await _deezer_fetch_artist(sem, c, a, cutoff, gw_token=gw_token)
                 completed[0] += 1
                 found_so_far[0] += len(res)
                 if _broadcast and (completed[0] % step == 0 or completed[0] == total):

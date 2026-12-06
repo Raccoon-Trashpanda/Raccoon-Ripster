@@ -1507,7 +1507,7 @@ body.guest-mode #guest-banner { display:flex; align-items:center; gap:10px; }
   body.guest-mode #pp-vol-big,
   body.guest-mode #pp-mute-big      { display:none!important }
   body.guest-mode #pp-mini-meta     { flex:1 1 auto!important }
-  body.guest-mode #preview-player   { max-width:100vw;overflow:hidden }
+  body.guest-mode #preview-player   { max-width:100vw;overflow:visible }
 }
 
 /* ── Block 2 ── */
@@ -2521,9 +2521,9 @@ body.guest-mode #guest-banner { display:flex; align-items:center; gap:10px; }
 /* Орб голосового ассистента (#rip-voice-btn, z 10200) наезжал на открытые
    оверлеи плеера (меню «⋯», трек-лист, развёрнутый плеер) — прячем его, пока
    любой из них открыт. :has по классу/наличию узла — надёжно (iOS Safari). */
-body:has(#pp-queue) #rip-voice-btn,
-body:has(.pp-of-menu.open) #rip-voice-btn,
-body:has(#fullscreen-player.open) #rip-voice-btn{ display:none !important; }
+body:has(#pp-queue) #rip-voice-dock,
+body:has(.pp-of-menu.open) #rip-voice-dock,
+body:has(#fullscreen-player.open) #rip-voice-dock{ display:none !important; }
 #pp-queue .pq-head{display:flex;align-items:center;justify-content:space-between;
   padding:9px 12px;border-bottom:1px solid var(--border);
   font-size:11px;letter-spacing:.5px;text-transform:uppercase;color:var(--muted)}
@@ -3304,6 +3304,8 @@ body:has(#fullscreen-player.open) #rip-voice-btn{ display:none !important; }
   .st-hero-cfg{ position:static; display:inline-flex; align-items:center;
                 margin-top:12px; right:auto; top:auto; }
   #view-stations > *{ min-width:0; }
+  /* горизонт-дрифт секций запрещаем и по ШИРИНЕ, не только на touch —
+     сужённое ПК-окно/десктоп тоже не должны ехать вбок. */
   .view{ overflow-x:hidden !important; }
 }
 .st-knobs-in { display:block; }
@@ -3815,10 +3817,11 @@ html[data-skin="neon"] .block:hover{box-shadow:var(--k-glow)}
   #pp-bar .pp-zone-center,#pp-bar .pp-zone-right{flex:0 0 auto}
   #pp-bar .pp-zone-right{display:flex;align-items:center;gap:4px}
   #pp-bar .pp-extras{display:flex;align-items:center;gap:4px}
-  .pp-of-menu{display:none;position:absolute;bottom:44px;right:0;z-index:9650;flex-direction:column;
+  .pp-of-menu{display:none;position:absolute;bottom:48px;right:0;z-index:10260;flex-direction:column;
     gap:4px;padding:6px;min-width:210px;background:var(--player-bg);
     backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
     border:1px solid var(--border);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.55)}
+  #preview-player:has(.pp-of-menu.open),#preview-player:has(#pp-quality-menu[style*="block"]){z-index:10250!important}
   .pp-of-menu.open{display:flex}
   .pp-of-menu > button{width:auto;height:42px;padding:0 12px;gap:10px;display:flex;align-items:center;border-radius:8px}
   #pp-of-menu > button{justify-content:flex-start}
@@ -3841,9 +3844,20 @@ html[data-skin="neon"] .block:hover{box-shadow:var(--k-glow)}
    Только transform/opacity/filter в анимациях. */
 
 #fullscreen-player{ --fp-glyph:#fff; --fp-safe-t:env(safe-area-inset-top,0px); --fp-safe-b:env(safe-area-inset-bottom,0px);
-  /* Непрозрачная база: размытая подложка по краям полупрозрачна, и сквозь неё
-     проступал интерфейс под плеером (призраки карточек очереди). */
-  background: var(--fp-edge, #16131c) }
+  /* Full-bleed под iOS Safari: inset:0 + слияние верхнего/нижнего края с --fp-edge. */
+  inset:0; height:auto; min-height:100%;
+  background: var(--fp-edge, #1d1926) }
+body.fp-open, html:has(body.fp-open){
+  background-image:none !important;
+  background-color: var(--fp-edge, #1d1926) !important;
+}
+.fp-lyr-tr-btn{
+  margin-left:auto; padding:5px 11px; border-radius:999px; font-size:11px; font-weight:700;
+  background:rgba(255,255,255,.10); color:rgba(255,255,255,.85);
+  border:1px solid rgba(255,255,255,.16); cursor:pointer; transition:all .15s;
+}
+.fp-lyr-tr-btn.on{ background:rgba(252,60,68,.24); color:#fff; border-color:rgba(252,60,68,.6); }
+.lrc-tr{ display:block; font-size:0.56em; font-weight:600; line-height:1.35; opacity:.78; margin-top:4px; color:rgba(255,255,255,.88); }
 #fullscreen-player > #fp-amb{ position:absolute; z-index:0 }
 #fullscreen-player > #fp-viz{ position:absolute; left:0; right:0; bottom:0; height:35vh; width:100%;
   pointer-events:none; opacity:0; transition:opacity .4s ease; z-index:0 }
@@ -3868,7 +3882,14 @@ html[data-skin="neon"] .block:hover{box-shadow:var(--k-glow)}
 }
 #fullscreen-player.fp-has-amb #fp-amb{ opacity:1 }
 #fullscreen-player #fp-shade{
-  background: linear-gradient(180deg, rgba(0,0,0,.10) 0%, rgba(0,0,0,.18) 45%, rgba(0,0,0,.46) 100%);
+  background: linear-gradient(
+    180deg,
+    var(--fp-edge, #1d1926) 0%,
+    rgba(0,0,0,.08) 14%,
+    rgba(0,0,0,.18) 52%,
+    rgba(0,0,0,.38) 84%,
+    var(--fp-edge, #1d1926) 100%
+  );
 }
 
 /* ── Глифы шапки ── (круглые в любом дизайне: у «Экосистемы» кнопки квадратные) */
@@ -3884,23 +3905,22 @@ html[data-skin="neon"] .block:hover{box-shadow:var(--k-glow)}
   filter: drop-shadow(0 1px 1px rgba(0,0,0,.25)) }
 #fullscreen-player .fp-ctrl.fp-prev,
 #fullscreen-player .fp-ctrl.fp-next{
-  width:64px; height:64px; border-radius:22px; font-size:0;
-  background: linear-gradient(180deg, rgba(255,255,255,.16) 0%, rgba(255,255,255,.05) 100%);
-  border:1px solid rgba(255,255,255,.12);
+  width:56px; height:56px; border-radius:18px; font-size:0;
+  background: rgba(255,255,255,.08);
+  border:1px solid rgba(255,255,255,.10);
   backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.22), inset 0 -1px 0 rgba(0,0,0,.18), 0 6px 18px rgba(0,0,0,.22);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 4px 14px rgba(0,0,0,.18);
 }
-/* ⏯ — фирменная плитка Ripster (пурпур #4a2958 → #462248 с бликом #8a6b90),
-   но квадрат со скруглением, крупнее соседей. Глиф — маской по data-st. */
+/* ⏯ — фирменная плитка Ripster (скруглённый квадрат), чуть компактнее и с сочным акцентом. */
 #fullscreen-player .fp-ctrl.fp-play{
-  width:86px; height:86px; border-radius:30px; font-size:0; color:transparent; position:relative;
-  background: radial-gradient(120% 120% at 50% 0%, #9a7aa1 0%, #5a3168 48%, #3f1d45 100%);
+  width:78px; height:78px; border-radius:24px; font-size:0; color:transparent; position:relative;
+  background: radial-gradient(120% 120% at 50% 0%, #b08ab6 0%, #6d3b7d 48%, #47204f 100%);
   box-shadow:
-    inset 0 1px 0 rgba(255,255,255,.30),
-    inset 0 -3px 8px rgba(0,0,0,.30),
-    0 0 0 6px rgba(154,122,161,.14),
-    0 10px 34px -6px rgba(213,113,186,.55),
-    0 8px 26px rgba(0,0,0,.45);
+    inset 0 1px 0 rgba(255,255,255,.35),
+    inset 0 -3px 8px rgba(0,0,0,.28),
+    0 0 0 5px rgba(176,138,182,.16),
+    0 12px 32px -6px rgba(213,113,186,.58),
+    0 8px 24px rgba(0,0,0,.4);
 }
 #fullscreen-player .fp-ctrl.fp-play::before{
   content:''; position:absolute; inset:0; margin:auto; width:38px; height:38px; background:var(--fp-glyph);
@@ -3928,7 +3948,7 @@ html[data-skin="neon"] .block:hover{box-shadow:var(--k-glow)}
 
 /* ── Бейдж формата: в строке таймингов, по центру; тап — карточка ── */
 #fullscreen-player .fp-times{ display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:8px }
-#fullscreen-player .fp-times #fp-dur{ text-align:right }
+#fullscreen-player .fp-times #fp-dur{ grid-column:3; justify-self:end; text-align:right }
 #fullscreen-player .fp-fmt{
   margin:0; cursor:pointer; line-height:1; font-size:10px; padding:4px 9px; border-radius:7px;
   color:rgba(255,255,255,.78); background:rgba(255,255,255,.12); border:1px solid rgba(255,255,255,.12);
@@ -4038,14 +4058,15 @@ html[data-skin="neon"] .block:hover{box-shadow:var(--k-glow)}
   }
 
   #fullscreen-player .fp-extra{
-    display:grid; grid-template-columns:repeat(6, 1fr); gap:0; flex-wrap:nowrap;
-    padding: 4px 6px calc(var(--fp-safe-b) + 12px); position:relative; z-index:2;
+    display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:0; flex-wrap:nowrap;
+    padding: 4px 4px calc(var(--fp-safe-b) + 10px); position:relative; z-index:2;
   }
   #fullscreen-player .fp-pill{
-    flex-direction:column; justify-content:center; gap:5px; padding:8px 2px; min-height:56px;
-    border:0; border-radius:16px; background:none; box-shadow:none; backdrop-filter:none; -webkit-backdrop-filter:none;
-    font-size:10.5px; font-weight:600; color:rgba(255,255,255,.72); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    flex-direction:column; justify-content:center; gap:4px; padding:6px 1px; min-height:50px;
+    border:0; border-radius:14px; background:none; box-shadow:none; backdrop-filter:none; -webkit-backdrop-filter:none;
+    font-size:9.5px; font-weight:600; color:rgba(255,255,255,.76); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
   }
+  #fullscreen-player .fp-pill .fp-ic{ width:20px; height:20px }
   #fullscreen-player .fp-pill > span{ max-width:100%; overflow:hidden; text-overflow:ellipsis }
   #fullscreen-player .fp-pill:hover{ background:rgba(255,255,255,.06); transform:none }
   #fullscreen-player .fp-pill.active{ color:#fff; background:rgba(255,255,255,.16);
@@ -4182,6 +4203,308 @@ html[data-skin="neon"] .block:hover{box-shadow:var(--k-glow)}
   .main[data-preview-expanded="1"] .view:not(:has(.view-body)){ padding-bottom: 0 }
   .main[data-preview-open="1"] .view-body,
   .main[data-preview-expanded="1"] .view-body{ padding-bottom: 16px !important }
+}
+
+/* ── Сайдбар v007: пять пунктов на виду + сворачиваемые разделы (бриф 16.11) ──
+   Общий для classic и eco: eco строит ту же разметку и перекрашивает её в eco.css.
+   Раскрытие — grid-template-rows 0fr→1fr: высоту раздела не надо мерить в JS. */
+.nav-pinned{display:flex;flex-direction:column;gap:2px;margin-bottom:6px}
+.nav-grp{display:flex;flex-direction:column;margin-top:2px}
+.nav-grp.guest-only{display:none}
+body.guest-mode .nav-grp.guest-only{display:flex!important}
+.nav-grow{flex:1 1 auto;min-height:8px}
+.nav-grp-headrow{display:flex;align-items:center;gap:4px}
+.nav-grp-head{
+  flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;
+  padding:7px 8px 7px 10px;border:0;border-radius:8px;background:none;cursor:pointer;
+  font:700 10px/1.2 var(--display);letter-spacing:.9px;text-transform:uppercase;color:var(--muted2);
+  box-shadow:none;transition:color .15s,background-color .15s;
+}
+.nav-grp-head:hover{color:var(--text);background:var(--surface)}
+.nav-grp-head:focus-visible,.nav-gear:focus-visible{outline:2px solid var(--red);outline-offset:1px}
+.nav-grp-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav-grp-chev{width:12px;height:12px;margin-left:auto;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;
+  stroke-linecap:round;stroke-linejoin:round;opacity:.7;transition:transform .28s cubic-bezier(.2,.9,.3,1)}
+.nav-grp.open .nav-grp-chev{transform:rotate(90deg)}
+.nav-grp-dot{width:6px;height:6px;border-radius:50%;background:var(--red);flex:none;opacity:0;transform:scale(.4);
+  transition:opacity .2s,transform .2s}
+.nav-grp--attn:not(.open) .nav-grp-dot{opacity:1;transform:none}
+.nav-grp-body{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s cubic-bezier(.2,.9,.3,1)}
+.nav-grp.open > .nav-grp-body{grid-template-rows:1fr}
+.nav-grp-inner{min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:2px;
+  opacity:0;transform:translateY(-4px);transition:opacity .2s ease,transform .3s cubic-bezier(.2,.9,.3,1)}
+.nav-grp.open .nav-grp-inner{opacity:1;transform:none;padding:2px 0 4px}
+.nav-grp--instant .nav-grp-body,.nav-grp--instant .nav-grp-inner,.nav-grp--instant .nav-grp-chev{transition:none!important}
+/* «Система» — внизу, отделена линией; «Настройки» — шестерёнка в её строке. */
+.nav-grp--sys{border-top:1px solid var(--border);padding-top:6px;margin-top:6px}
+.nav-item.nav-gear{flex:none;width:32px;height:30px;padding:0;justify-content:center;gap:0;border-radius:8px}
+.nav-item.nav-gear .icon{width:auto;font-size:14px}
+.nav-gear-txt{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.nav-item.nav-gear.active{box-shadow:none}
+.nav-item.nav-gear .nav-badge{display:none}
+@media (prefers-reduced-motion:reduce){
+  .nav-grp-body,.nav-grp-inner,.nav-grp-chev,.nav-grp-dot{transition:none}
+}
+/* На тач-экране :hover «залипает» там, куда пришёлся тап: ящик меню открывается под
+   пальцем на ☰, раздел раскрывается под пальцем — и случайный пункт горит как выбранный. */
+@media (hover:none){
+  .nav-grp-head:hover{background:none;color:var(--muted2)}
+  .nav-scroll .nav-item:not(.active):hover{background:none;color:var(--muted)}
+}
+
+/* ── «Бот» на телефоне (бриф 16.11, задача 2) ──────────────────────────────────
+   Было: ряд из девяти органов занимал полэкрана, таблица пользователей шла в две
+   колонки по 308 px фиксированных столбцов и уезжала за край (квота и «›» не видны).
+   Стало: на виду управление ботом + «Обновить» + «Ещё»; строки — карточки в одну
+   колонку. Разметку рисует admin.js инлайн-стилями, поэтому здесь !important. */
+.bot-tools-more{display:none}
+@media (max-width:699px){
+  #view-bot .view-header{padding-bottom:8px}
+  .bot-tools{gap:6px!important;padding:8px 12px!important}
+  .bot-tools > :not(.bot-t-keep):not(.bot-tools-more){display:none!important}
+  .bot-tools.open > :not(.bot-t-sep){display:inline-flex!important}
+  .bot-tools.open > input{display:block!important;flex:1 1 100%;width:auto!important}
+  .bot-tools-more{display:inline-flex;margin-left:auto}
+  .bot-tools-more[aria-expanded="true"]{color:var(--text);border-color:var(--muted)}
+  #flex-section > label{flex:1 1 100%}
+  #bot-out{padding:12px!important}
+  .bot-cols{grid-template-columns:minmax(0,1fr)!important;gap:8px!important}
+  .bot-thead{display:none!important}
+  .bot-row{grid-template-columns:22px auto auto minmax(0,1fr) 14px!important;row-gap:4px!important;column-gap:10px!important;padding:10px 12px!important}
+  .bot-row > .bot-c-name{grid-column:2/5;grid-row:1}
+  .bot-row > .bot-c-go{grid-column:5;grid-row:1}
+  .bot-row > .bot-c-status{grid-column:2;grid-row:2;font-size:13px!important}
+  .bot-row > .bot-c-dl{grid-column:3;grid-row:2;font-size:13px!important}
+  .bot-row > .bot-c-q{grid-column:4;grid-row:2;font-size:13px!important;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .bot-row--left > .bot-c-left{grid-column:2/-1!important;grid-row:3}
+  .bot-findbar input{min-width:0!important}
+  .bot-sort{flex:1 1 100%}
+}
+
+/* ── Дизайн-QA телефона ~390 px (бриф 16.11, задача 2) ─────────────────────────
+   Каждая правка — по замеру design/v007/harness/qa.py (рендеры ДО/ПОСЛЕ рядом). */
+@media (max-width:699px){
+  /* 1. Владелец видел ГОСТЕВОЙ таб-бар (Очередь/Поиск/BBC/SoundCloud/Мои токены) поверх
+        своего: оба nav несут .mobile-tabbar, а правило «.mobile-tabbar{display:flex!important}»
+        перебивало «#mobile-guest-tabbar{display:none}». Свой (с «Историей» и «Меню») был не виден. */
+  body:not(.guest-mode) #mobile-guest-tabbar{display:none!important}
+
+  /* 2. Плавающий микрофон (56 px справа над таб-баром) закрывал последние кнопки видов:
+        «Применить ко всем» в Теггере, «Слияние / CUE» в Coder, низ Setup. Даём хвосту запас. */
+  .view-body{padding-bottom:88px!important}
+  #queue-list,#bot-out{padding-bottom:88px!important}
+  /* …и ряд Start/Pause/Stop очереди обходит микрофон, а не уходит под него. */
+  .transport{padding-right:84px!important}
+
+  /* 3. Теггер: поля с min-width 200–260 px и неразрывная ссылка COV раздвигали вид до 460 px
+        — страница ездила вбок, «Загрузить»/«Подтянуть» обрезались. */
+  /* Тело вида с margin:0 auto + max-width в flex-колонке берёт ширину по содержимому:
+     таблица треков Теггера (Genre…) растягивала его до 416 px, хотя её обёртка умеет
+     прокручиваться сама. Тело — ровно по ширине вида; широкое крутится внутри себя. */
+  .view > .view-body{width:100%;min-width:0;box-sizing:border-box}
+  #view-tagger .view-body{padding-left:12px!important;padding-right:12px!important}
+  #view-tagger [style*="min-width:260px"],#view-tagger [style*="min-width:200px"]{min-width:0!important;flex-basis:100%!important}
+  #view-tagger .view-body span[style*="display:flex"]{flex-wrap:wrap}
+  #view-tagger .view-body a{overflow-wrap:anywhere}
+
+  /* 4. Setup: имя компонента сжималось до «f…»/«B.» — бейджи и кнопка забирали ряд. */
+  .setup-row{flex-wrap:wrap;row-gap:4px!important}
+  .setup-row > .setup-row-name{flex:1 1 auto;max-width:calc(100% - 70px)}
+  .setup-row > .setup-row-st{margin-left:22px!important}
+
+  /* 5. Плашка «Wrapper не запущен»: заголовок дробился по слову в строку между кнопками. */
+  .wb-row{flex-wrap:wrap;row-gap:6px!important}
+  .wb-row > .wb-title{flex:1 1 calc(100% - 40px)!important}
+
+  /* 6. Подвкладки «Системы» (eco/aurora) уходили за край без намёка на продолжение. */
+  .sys-bar{flex-wrap:wrap;row-gap:6px}
+}
+
+
+/* ══ Ощущение «родного» телефона (v008, 17.11.2026) ═══════════════════════════════
+   Принципы — из скилов Эмиля Ковальского (mobile-native / gestures / apple-design /
+   animate / animation-performance), код свой, ванильный. Жесты — static/js/rp_motion.js
+   (движок) и rp_feel.js (подключение к экранам). */
+
+/* Пружины как токены. Кривая — настоящая пружина, посчитанная заранее и записанная
+   через linear(): критически задемпфированная (без перелёта) для обычных переходов и
+   с лёгким перелётом — только туда, где движение продолжает жест. Где linear() нет —
+   сильный ease-out (без ease-in: он задерживает начало, которое человек и смотрит). */
+:root{
+  --rp-spring: cubic-bezier(.23,1,.32,1);           --rp-spring-d: 481ms;
+  --rp-spring-snappy-d: 347ms;
+  --rp-spring-bounce: cubic-bezier(.34,1.3,.5,1);   --rp-spring-bounce-d: 520ms;
+  --rp-ease-drawer: cubic-bezier(.32,.72,0,1);
+}
+@supports (transition-timing-function: linear(0, 1)){
+  :root{
+    --rp-spring: linear(0, 0.0343, 0.114, 0.2142, 0.3197, 0.4216, 0.5151, 0.598, 0.6698, 0.7308, 0.7819, 0.8243, 0.8592, 0.8876, 0.9106, 0.9291, 0.944, 0.9558, 0.9652, 0.9727, 0.9786, 0.9833, 0.987, 0.9898, 0.9921, 0.9939, 0.9952, 0.9963, 0.9971, 0.9978, 1);
+    --rp-spring-bounce: linear(0, 0.0187, 0.0671, 0.1351, 0.2148, 0.3002, 0.3866, 0.4707, 0.5501, 0.6234, 0.6896, 0.7483, 0.7996, 0.8437, 0.8811, 0.9122, 0.9378, 0.9585, 0.9748, 0.9875, 0.9971, 1.0042, 1.0091, 1.0123, 1.0142, 1.015, 1.0151, 1.0146, 1.0138, 1.0127, 1.0114, 1.0101, 1.0088, 1.0076, 1.0064, 1.0053, 1.0044, 1.0035, 1.0028, 1.0021, 1);
+  }
+}
+
+/* ── Платформенный слой (mobile-native) ─────────────────────────────────────────── */
+html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
+/* Приложение-оболочка: страница целиком не прокручивается (крутятся виды внутри),
+   поэтому резиновый отскок всей страницы и pull-to-refresh тут — чужие. Внутренние
+   прокрутки держат свой отскок, но не передают его странице. */
+html,body{overscroll-behavior:none}
+.view,.view-body,#queue-list,#bot-out,.nav-scroll,#history-list{overscroll-behavior:contain}
+/* Тап без задержки двойного тапа; подпись кнопки не выделяется долгим нажатием. */
+button,a,[role=button],[onclick],.nav-item,.mobile-tab,label,summary{touch-action:manipulation}
+button,[role=button],.nav-item,.mobile-tab,.chip,.stab,.sys-tab,.fp-pill,.eco-item{
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+/* iOS приближает страницу, если у поля шрифт мельче 16 px, и не отдаляет обратно. */
+@media (pointer:coarse){
+  input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,select,
+  /* eco задаёт поиску 15px!important селектором той же силы и грузится позже — перебиваем силой */
+  html[data-design][data-design] #search-q{font-size:16px!important}
+}
+/* Залипающий :hover под пальцем — для самых частых органов (полный список :hover
+   правил большой; закрыты те, что видны на телефоне каждый день). */
+@media (hover:none){
+  .btn:hover,.btn-ghost:hover,.btn-sm:hover,.qi:hover,.rel-card:hover,.st-artcard:hover .st-art,.mobile-tab:hover,
+  .glob-btn:hover,.dl-action-btn:hover,.qi-close:hover,.hist-row:hover,.chip:hover,.stab:hover,.sys-tab:hover{
+    filter:none;transform:none}
+  .st-artcard:hover .st-art{filter:none}
+}
+/* Отклик на нажатие — сразу на касании, а не на отпускании. */
+@media (pointer:coarse){
+  .btn,.btn-ghost,.glob-btn,.dl-action-btn,.mobile-tab,.fp-pill,.chip,.stab,.sys-tab{transition:transform 120ms cubic-bezier(.23,1,.32,1)}
+  .btn:active,.btn-ghost:active,.glob-btn:active,.dl-action-btn:active,.mobile-tab:active,.chip:active,.stab:active,.sys-tab:active{transform:scale(.96)}
+}
+
+/* ── Safe-area: шапка и полноэкранные слои на iPhone (PWA: status-bar black-translucent) ── */
+@media (max-width:699px){
+  .app{grid-template-rows:calc(48px + env(safe-area-inset-top,0px)) minmax(0,1fr)!important}
+  .topbar{height:calc(48px + env(safe-area-inset-top,0px))!important;padding-top:env(safe-area-inset-top,0px)!important;box-sizing:border-box}
+  html[data-design="eco"] .app{grid-template-rows:calc(52px + env(safe-area-inset-top,0px)) minmax(0,1fr)!important}
+  html[data-design="eco"] .topbar{height:calc(52px + env(safe-area-inset-top,0px))!important}
+  .sidebar{padding-top:env(safe-area-inset-top,0px)}
+  /* Спрятанный мини-плеер уезжал вниз на «свою высоту + 56», а стоит он теперь выше на
+     полоску «домой» — и на iPhone выглядывал из-под полупрозрачного таб-бара. */
+  #preview-player:not(.visible){transform:translateY(calc(100% + 56px + env(safe-area-inset-bottom,0px)))!important}
+  html[data-design="eco"] #preview-player:not(.visible){opacity:0;pointer-events:none}
+}
+#lightbox{padding:calc(24px + env(safe-area-inset-top,0px)) calc(24px + env(safe-area-inset-right,0px)) calc(24px + env(safe-area-inset-bottom,0px)) calc(24px + env(safe-area-inset-left,0px))!important}
+#lightbox > button{top:calc(16px + env(safe-area-inset-top,0px))!important;right:calc(16px + env(safe-area-inset-right,0px))!important}
+
+/* ── Общий затемняющий слой за шторками: его прозрачность выводится из положения шторки ── */
+#rp-scrim{position:fixed;inset:0;background:rgba(0,0,0,.5);opacity:0;pointer-events:none;z-index:10299;will-change:opacity}
+body:not(.fp-open) #rp-scrim{visibility:hidden}
+/* Фон лайтбокса и карточки — отдельный слой: его opacity меняется на кадре без
+   перерисовки размытия (менять цвет фона самого контейнера дорого). */
+.rp-bg{position:absolute;inset:0;z-index:-1;pointer-events:none;will-change:opacity}
+#lightbox.rp-has-bg,#up-card-modal.rp-has-bg{background:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;isolation:isolate}
+#lightbox .rp-bg{background:rgba(0,0,0,.88);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+#up-card-modal .rp-bg{background:rgba(0,0,0,.6)}
+#lightbox-img{will-change:transform;touch-action:none}
+
+/* ── Карточка «Грядущих» на телефоне — нижняя шторка, как лист iOS ─────────────── */
+@media (max-width:699px){
+  #up-card-modal{align-items:flex-end!important;padding:0!important}
+  #up-card-modal > div:not(.rp-bg){max-width:none!important;width:100%!important;border-radius:18px 18px 0 0!important;
+    max-height:calc(92vh - env(safe-area-inset-top,0px))!important;border-bottom:0!important;
+    padding:26px 18px calc(20px + env(safe-area-inset-bottom,0px))!important;box-sizing:border-box;will-change:transform}
+  #up-card-modal > div:not(.rp-bg)::before{content:'';position:absolute;top:8px;left:50%;width:38px;height:5px;margin-left:-19px;border-radius:3px;background:var(--border2,rgba(255,255,255,.25))}
+}
+
+/* ── Шторки плеера (⋯, формат, сон, скорость) на телефоне — снизу, тянутся вниз ── */
+@media (max-width:699px){
+  .fp-sheet{left:8px!important;right:8px!important;width:auto!important;top:auto!important;
+    bottom:calc(8px + env(safe-area-inset-bottom,0px));max-height:calc(80vh - env(safe-area-inset-top,0px));overflow-y:auto;
+    transform:translate3d(0,calc(100% + 24px),0);opacity:1;transform-origin:50% 100%;
+    transition:transform var(--rp-spring-d) var(--rp-spring)}
+  .fp-sheet.open{transform:none}
+  .fp-sheet::before{content:'';display:block;width:38px;height:5px;margin:2px auto 8px;border-radius:3px;background:rgba(255,255,255,.28)}
+}
+
+/* ── Ящик меню на телефоне: выезжает пружиной, закрывается свайпом влево ────────── */
+@media (max-width:699px){
+  .sidebar.open{will-change:transform}
+  .drawer-overlay.open{will-change:opacity}
+}
+
+/* ── Свайп строк очереди и истории ─────────────────────────────────────────────── */
+#queue-list,#history-list{position:relative}
+.qi,.hist-row{touch-action:pan-y}
+.rp-sw{position:relative;z-index:1;will-change:transform}
+.rp-swipe-under{position:absolute;z-index:0;display:flex;align-items:stretch;justify-content:space-between;overflow:hidden;pointer-events:none}
+.rp-swipe-act{display:flex;align-items:center;padding:0 18px;font:700 13px/1 var(--font);color:#fff;background:var(--c);
+  opacity:0;transition:none}
+.rp-swipe-under[data-side="left"] .rp-swipe-act--left,.rp-swipe-under[data-side="right"] .rp-swipe-act--right{opacity:1;flex:1}
+.rp-swipe-act--left{justify-content:flex-end;order:2}
+.rp-swipe-act--right{justify-content:flex-start;order:1}
+.rp-swipe-under[data-side="left"] .rp-swipe-act--right,.rp-swipe-under[data-side="right"] .rp-swipe-act--left{display:none}
+/* до порога подпись бледнее; на пороге «защёлкивается» — понятно, что отпускание выполнит */
+.rp-swipe-act{filter:saturate(calc(.35 + var(--p,0) * .65))}
+.rp-swipe-under.rp-armed .rp-swipe-act{filter:none}
+.rp-swipe-under.rp-armed .rp-swipe-act::after{content:'';width:6px;height:6px;border-radius:50%;background:#fff;margin:0 0 0 8px}
+
+/* ── Переходы между видами и панелями — пружиной ─────────────────────────────────── */
+@media (prefers-reduced-motion:no-preference){
+  /* fill-mode backwards, НЕ both: заполненная после конца анимация transform держит у вида
+     «содержащий блок» для position:fixed — и модалки внутри видов (карточка «Грядущих»)
+     становились размером с вид, а не с экран. Так было и в eco — правится ниже. */
+  html:not([data-design="eco"]) .view.active{animation:rp-view-in var(--rp-spring-d) var(--rp-spring) backwards}
+  @keyframes rp-view-in{from{opacity:0;transform:translate3d(0,8px,0)}to{opacity:1;transform:none}}
+  html[data-design="eco"] .view.active{animation-timing-function:var(--rp-spring)!important;animation-duration:var(--rp-spring-d)!important;animation-fill-mode:backwards!important}
+  .nav-grp-body{transition:grid-template-rows var(--rp-spring-d) var(--rp-spring)!important}
+  .nav-grp-inner,.nav-grp-chev{transition-timing-function:var(--rp-spring)!important}
+  .stab-panel.active{animation:rp-view-in var(--rp-spring-snappy-d) var(--rp-spring) backwards}
+}
+
+/* ── Боковые панели (артист/альбом, микс) — пружинный въезд, safe-area, свайп вправо ── */
+#detail-overlay.rp-has-bg{background:transparent!important;isolation:isolate}
+#detail-overlay .rp-bg{background:rgba(0,0,0,.6)}
+/* БЕЗ !important: на время жеста движок пишет в style «transition:none», и правило
+   с !important его перебивало — панель отставала от пальца (замер: 96 px вместо 135). */
+@media (prefers-reduced-motion:no-preference){
+  #detail-overlay #detail-panel,body #sc-detail{transition:transform var(--rp-spring-d) var(--rp-spring)}
+}
+#detail-panel,#sc-detail{will-change:transform;overscroll-behavior:contain}
+@media (max-width:699px){
+  /* панели во всю ширину телефона: шапка уходила под чёлку, низ — под полоску «домой» */
+  #detail-panel > div:first-child{padding-top:calc(10px + env(safe-area-inset-top,0px))!important}
+  #detail-panel{padding-bottom:env(safe-area-inset-bottom,0px);box-sizing:border-box}
+  #sc-detail .scd-head{padding-top:calc(14px + env(safe-area-inset-top,0px))}
+  #sc-detail{height:100dvh}
+  body.pp-side #pp-expanded{padding-top:calc(26px + env(safe-area-inset-top,0px))!important}
+}
+
+/* ── Меню «⋯» радара на телефоне — лист снизу (rp_feel.js: пружина, свайп вниз) ── */
+#rp-menu-scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);opacity:0;pointer-events:none;z-index:10301;display:none;will-change:opacity}
+#rp-menu-scrim.on{display:block;pointer-events:auto}
+@media (max-width:699px){
+  /* открытая карточка на ПК встаёт поверх соседей (z-index:40 в release_card.css) — это
+     контекст наложения, и лист внутри неё оказывался ПОД затемнением и таб-баром. На телефоне
+     лист фиксирован к экрану, соседей перекрывать не нужно. Сила селектора — чтобы перебить
+     release_card.css, который грузится позже. */
+  html body .rel-card.rel-menu-open,html body .rel-card.rel-menu-open:hover{z-index:90!important;transform:none!important;overflow:visible!important;contain:none!important}
+  .rel-menu,.rel-tools{position:fixed!important;pointer-events:auto!important;left:10px!important;right:10px!important;top:auto!important;
+    bottom:calc(74px + env(safe-area-inset-bottom,0px))!important;width:auto!important;max-width:none!important;
+    max-height:calc(72vh - env(safe-area-inset-top,0px));overflow-y:auto;overscroll-behavior:contain;
+    z-index:99999!important;border-radius:16px!important;padding:8px 8px 10px!important;
+    background:rgba(24,24,32,.97)!important;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);
+    box-shadow:0 -12px 48px rgba(0,0,0,.72),0 0 0 1px rgba(255,255,255,.14)!important;
+    animation:none!important;will-change:transform}
+  .rel-menu::before,.rel-tools::before{content:'';display:block;flex:none;width:38px;height:5px;margin:4px auto 6px;border-radius:3px;background:var(--border2,rgba(255,255,255,.25))}
+  #mobile-menu-btn,.tb-icon-btn,#pp-close-btn,#pp-of-btn{min-width:40px!important;min-height:40px!important}
+}
+
+/* ── Карусели (ряд артистов Станций и т.п.): прилипание к карточке, своя инерция ── */
+.st-artrow,.rp-carousel{scroll-snap-type:x mandatory;scroll-padding-inline:2px;overscroll-behavior-x:contain;
+  -webkit-overflow-scrolling:touch;scrollbar-width:none}
+.st-artrow::-webkit-scrollbar,.rp-carousel::-webkit-scrollbar{display:none}
+.st-artrow > *,.rp-carousel > *{scroll-snap-align:start}
+.st-artrow.rp-dragging,.rp-carousel.rp-dragging{cursor:grabbing;user-select:none}
+.st-artrow.rp-dragging *,.rp-carousel.rp-dragging *{pointer-events:none}
+
+@media (prefers-reduced-motion:reduce){
+  /* слежение за пальцем остаётся и при «меньше движения» (это прямое управление) —
+     поэтому transform без !important: перетаскивание пишет его в style */
+  .fp-sheet{transition:opacity .16s ease!important;transform:none;opacity:0}
+  .fp-sheet.open{opacity:1}
 }
 
 /* ══ Classic (Primary) Glass Render + Full-Screen Cover Geyser + Square Player Buttons ══ */
@@ -4358,3 +4681,98 @@ html[data-theme="light"][data-design="classic"] .st-card{
   #rp-splash{ animation-duration:.35s }
   #rp-splash .rp-sp-core, #rp-splash .rp-sp-glow{ animation:none }
 }
+
+/* ── Desktop Right-Side Queue Drawer & Topbar Pill (Stage 2) ────────────────── */
+.tb-q-btn{
+  display:none; align-items:center; gap:7px; padding:5px 11px; border-radius:999px;
+  background:var(--surface); border:1px solid var(--border); color:var(--text);
+  font-size:12px; font-weight:700; cursor:pointer; transition:all .15s;
+}
+.tb-q-btn:hover{ border-color:var(--red); }
+.tb-q-cnt{
+  background:var(--red); color:#fff; border-radius:999px;
+  padding:1px 6px; font-size:10px; font-weight:800; line-height:1.4;
+}
+.pc-q-drawer{ display:none; }
+@media (min-width: 1024px){
+  body.pc-qd-open .main{
+    margin-right:340px;
+    transition:margin-right .24s cubic-bezier(.22,1,.36,1);
+  }
+  .tb-q-btn{ display:inline-flex; }
+  .pc-q-drawer{
+    display:flex; flex-direction:column; position:fixed; top:50px; right:0; bottom:0;
+    width:340px; z-index:9400; background:rgba(16,16,22,.94);
+    backdrop-filter:blur(22px); -webkit-backdrop-filter:blur(22px);
+    border-left:1px solid var(--border); box-shadow:-12px 0 36px rgba(0,0,0,.45);
+    transform:translateX(100%); transition:transform .24s cubic-bezier(.22,1,.36,1);
+    padding-bottom:84px;
+  }
+  .pc-q-drawer.open{ transform:translateX(0); }
+  .pc-qd-head{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:12px 14px; border-bottom:1px solid var(--border); flex-shrink:0;
+  }
+  .pc-qd-title{ font-size:14px; font-weight:800; display:flex; align-items:center; gap:8px; }
+  .pc-qd-cnt{ background:var(--surface2); border:1px solid var(--border); border-radius:999px; padding:1px 7px; font-size:11px; }
+  .pc-qd-actions{ display:flex; gap:5px; }
+  .pc-qd-actions button{
+    background:var(--surface2); border:1px solid var(--border); color:var(--text);
+    border-radius:8px; width:28px; height:28px; cursor:pointer; font-size:11px;
+    display:inline-flex; align-items:center; justify-content:center; transition:all .15s;
+  }
+  .pc-qd-actions button:hover{ border-color:var(--red); color:#fff; }
+  .pc-qd-list{ flex:1; overflow-y:auto; padding:10px 12px; display:flex; flex-direction:column; gap:8px; }
+  .pc-qd-item{
+    display:flex; gap:10px; align-items:center; padding:9px 10px;
+    background:var(--surface); border:1px solid var(--border); border-radius:11px;
+  }
+  .pc-qd-art{ width:42px; height:42px; border-radius:8px; object-fit:cover; background:var(--surface2); flex-shrink:0; }
+  .pc-qd-meta{ flex:1; min-width:0; }
+  .pc-qd-name{ font-size:12px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .pc-qd-sub{ font-size:10.5px; color:var(--muted); margin-top:2px; display:flex; align-items:center; gap:6px; }
+  .pc-qd-q{ font-size:9.5px; font-weight:800; padding:1px 5px; border-radius:4px; background:rgba(255,214,10,.14); color:#ffd60a; text-transform:uppercase; }
+  .pc-qd-bar{ height:3px; border-radius:99px; background:rgba(255,255,255,.08); margin-top:6px; overflow:hidden; }
+  .pc-qd-bar > i{ display:block; height:100%; background:var(--red); transition:width .25s; }
+  .pc-qd-item.is-done .pc-qd-bar > i{ background:var(--green); }
+  .pc-qd-item.is-err .pc-qd-bar > i{ background:var(--red); }
+  .pc-qd-empty{ text-align:center; color:var(--muted); font-size:12px; padding:32px 12px; }
+}
+
+/* ── Release Radar Tile Ergonomics Refinement (Stage 2) ───────────────────── */
+.rel-card{ border-radius:14px; transition:transform .16s ease, border-color .16s ease, box-shadow .16s ease; }
+.rel-card:hover{ transform:translateY(-2px); box-shadow:0 10px 26px rgba(0,0,0,.32); }
+.rel-cta{ display:flex; align-items:center; gap:6px; margin-top:auto; padding-top:8px; }
+.rel-dl-btn{ flex:1; min-height:32px; border-radius:9px; font-weight:700; font-size:12px; }
+.rel-more-btn{ min-width:32px; min-height:32px; border-radius:9px; }
+
+/* ── Service notice banner (Stage 3: all themes, guests + owner) ────────── */
+.rp-service-notice{
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+  margin:8px 16px 4px; padding:10px 14px; border-radius:12px;
+  background:var(--surface2, rgba(255,255,255,.06));
+  border:1px solid var(--border, rgba(255,255,255,.12));
+  color:var(--text); font-size:12.5px; line-height:1.4;
+  box-shadow:0 4px 16px rgba(0,0,0,.16);
+}
+.rp-sn-text{ flex:1 1 220px; min-width:0; }
+.rp-sn-btn{
+  padding:6px 12px; border-radius:8px; font-size:11.5px; font-weight:700;
+  background:var(--red); color:#fff; text-decoration:none; white-space:nowrap;
+  transition:opacity .15s, transform .12s;
+}
+.rp-sn-btn:hover{ opacity:.9; transform:translateY(-1px); }
+.rp-sn-close{
+  background:none; border:0; color:var(--muted); cursor:pointer; font-size:14px;
+  padding:2px 6px; border-radius:6px; line-height:1;
+}
+.rp-sn-close:hover{ color:var(--text); background:rgba(255,255,255,.08); }
+
+/* ── Queue & Design Picker visual polish ──────────────────────────────────── */
+.qi{
+  border-radius:14px;
+  transition:border-color .16s ease, background .16s ease, box-shadow .16s ease;
+}
+.qi:hover{ border-color:rgba(255,255,255,.16); box-shadow:0 6px 20px rgba(0,0,0,.22); }
+#design-picker{ display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; }
+#design-picker > *{ min-height:76px; display:flex; flex-direction:column; justify-content:center; border-radius:12px; }

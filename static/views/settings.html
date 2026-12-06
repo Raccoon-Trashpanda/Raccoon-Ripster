@@ -1,7 +1,11 @@
-      <div class="view-header" style="padding-bottom:0">
-        <div class="view-title" data-i18n="v.settings">Настройки</div>
-        <!-- Service tabs inside settings -->
-        <div class="stab-bar">
+      <div class="view-header set-hub-header" style="padding-bottom:8px">
+        <div style="display:flex;align-items:center;gap:10px;width:100%">
+          <button type="button" id="settings-back-btn" class="set-back-btn" onclick="showStab('hub')" style="display:none">‹ <span data-i18n="v.settings">Настройки</span></button>
+          <span id="settings-sub-title" class="set-sub-title" style="display:none"></span>
+          <div class="view-title" id="settings-view-title" data-i18n="v.settings">Настройки</div>
+        </div>
+        <!-- Legacy stab-bar kept hidden for compatibility; navigation via #stab-hub -->
+        <div class="stab-bar" style="display:none">
           <button class="stab active" data-stab="global" onclick="showStab('global',this)" data-i18n="st.general">Общие</button>
           <button class="stab" data-stab="files"   onclick="showStab('files',this)" data-i18n="st.files">📁 Файлы</button>
           <button class="stab" data-stab="player"  onclick="showStab('player',this)" data-i18n="st.player">🎧 Плеер</button>
@@ -21,7 +25,112 @@
       </div>
       <div class="view-body">
 
-<div class="stab-panel active" id="stab-global">
+<div class="stab-panel active" id="stab-hub">
+  <div class="set-hub">
+    <div class="set-hub-label" data-i18n="s.appearance">ВНЕШНИЙ ВИД</div>
+    <div class="set-hub-card">
+      <div class="set-theme-row" id="hub-theme-row">
+        <button type="button" class="set-theme-dot" data-theme="dark" onclick="setTheme('dark')"><span class="set-theme-circ" style="background:#1c1f26"></span><span class="set-theme-nm">Dark</span></button>
+        <button type="button" class="set-theme-dot" data-theme="midnight" onclick="setTheme('midnight')"><span class="set-theme-circ" style="background:#0d1b36"></span><span class="set-theme-nm">Midnight</span></button>
+        <button type="button" class="set-theme-dot" data-theme="ember" onclick="setTheme('ember')"><span class="set-theme-circ" style="background:#a3471c"></span><span class="set-theme-nm">Ember</span></button>
+        <button type="button" class="set-theme-dot" data-theme="sepia" onclick="setTheme('sepia')"><span class="set-theme-circ" style="background:#bfa17a"></span><span class="set-theme-nm">Sepia</span></button>
+        <button type="button" class="set-theme-dot" data-theme="light" onclick="setTheme('light')"><span class="set-theme-circ" style="background:#f5f4ef"></span><span class="set-theme-nm">Light</span></button>
+        <button type="button" class="set-theme-dot" data-theme="neon" onclick="setTheme('neon')"><span class="set-theme-circ" style="background:linear-gradient(135deg,#22d3ee,#ec4899)"></span><span class="set-theme-nm">Neon</span></button>
+      </div>
+      <div class="set-skin-seg" id="hub-skin-seg">
+        <button type="button" data-skin="classic" onclick="setSkin('classic',true)">Classic</button>
+        <button type="button" data-skin="neon" onclick="setSkin('neon',true)">Neon</button>
+        <button type="button" data-skin="oled" onclick="setSkin('oled',true)">OLED</button>
+        <button type="button" data-skin="liquid" onclick="setSkin('liquid',true)">Liquid Glass</button>
+      </div>
+      <div class="set-hub-row">
+        <span class="set-hub-name" data-i18n="s.ui_font">Шрифт интерфейса</span>
+        <select id="hub-font-sel" class="set-hub-inline-sel" onchange="setFont(this.value)">
+          <option value="system">System</option>
+          <option value="dm">DM Sans</option>
+          <option value="inter">Inter</option>
+          <option value="geist">Geist</option>
+          <option value="nunito">Nunito</option>
+          <option value="roboto">Roboto</option>
+          <option value="manrope">Manrope</option>
+          <option value="atkinson">Atkinson</option>
+          <option value="source">Source Sans 3</option>
+        </select>
+      </div>
+      <button type="button" class="set-hub-row" onclick="showStab('global')">
+        <span class="set-hub-name" data-i18n="st.general">Общие и макет</span>
+        <span class="set-hub-val"><span id="hub-design-val">Classic</span> <span class="set-hub-chev">›</span></span>
+      </button>
+    </div>
+
+    <div class="set-hub-label" data-i18n="st.services_hdr">СЕРВИСЫ И АККАУНТЫ</div>
+    <div class="set-hub-card">
+      <button type="button" class="set-hub-row" onclick="showStab('apple')">
+        <span class="set-hub-name"><span class="set-hub-dot" style="background:#fc3c44"></span>Apple Music</span>
+        <span class="set-hub-val"><span class="set-hub-chev">›</span></span>
+      </button>
+      <button type="button" class="set-hub-row" onclick="showStab('deezer')">
+        <span class="set-hub-name"><span class="set-hub-dot" style="background:#a238ff"></span>Deezer</span>
+        <span class="set-hub-val"><span class="set-hub-chev">›</span></span>
+      </button>
+      <button type="button" class="set-hub-row" onclick="showStab('qobuz')">
+        <span class="set-hub-name"><span class="set-hub-dot" style="background:#e6b800"></span>Qobuz</span>
+        <span class="set-hub-val"><span class="set-hub-chev">›</span></span>
+      </button>
+      <button type="button" class="set-hub-row" onclick="showStab('tidal')">
+        <span class="set-hub-name"><span class="set-hub-dot" style="background:#00d4b3"></span>Tidal</span>
+        <span class="set-hub-val"><span class="set-hub-chev">›</span></span>
+      </button>
+      <button type="button" class="set-hub-row" onclick="showStab('spotify')">
+        <span class="set-hub-name"><span class="set-hub-dot" style="background:#1db954"></span>Spotify</span>
+        <span class="set-hub-val"><span class="set-hub-chev">›</span></span>
+      </button>
+      <button type="button" class="set-hub-row" onclick="showStab('soundcloud')">
+        <span class="set-hub-name"><span class="set-hub-dot" style="background:#ff5500"></span>SoundCloud</span>
+        <span class="set-hub-val"><span class="set-hub-chev">›</span></span>
+      </button>
+      <button type="button" class="set-hub-row owner-only" onclick="showStab('beatport')">
+        <span class="set-hub-name"><span class="set-hub-dot" style="background:#01f49c"></span>Beatport</span>
+        <span class="set-hub-val"><span class="set-hub-chev">›</span></span>
+      </button>
+      <button type="button" class="set-hub-row" onclick="showStab('jiosaavn')">
+        <span class="set-hub-name"><span class="set-hub-dot" style="background:#2bc5b4"></span>JioSaavn</span>
+        <span class="set-hub-val"><span class="set-hub-chev">›</span></span>
+      </button>
+      <button type="button" class="set-hub-row" onclick="showStab('yandex')">
+        <span class="set-hub-name"><span class="set-hub-dot" style="background:#ffcc00"></span><span data-i18n="st.yandex">Яндекс.Музыка</span></span>
+        <span class="set-hub-val"><span class="set-hub-chev">›</span></span>
+      </button>
+    </div>
+
+    <div class="set-hub-label" data-i18n="st.dl_files_hdr">ЗАГРУЗКИ, ПЛЕЕР И ФАЙЛЫ</div>
+    <div class="set-hub-card">
+      <button type="button" class="set-hub-row" onclick="showStab('files')">
+        <span class="set-hub-name" data-i18n="st.files">📁 Файлы и папки</span>
+        <span class="set-hub-val"><span class="set-hub-chev">›</span></span>
+      </button>
+      <button type="button" class="set-hub-row" onclick="showStab('player')">
+        <span class="set-hub-name" data-i18n="st.player">🎧 Плеер и стиль</span>
+        <span class="set-hub-val"><span id="hub-fp-val">Classic</span> <span class="set-hub-chev">›</span></span>
+      </button>
+      <button type="button" class="set-hub-row" onclick="showStab('digs')">
+        <span class="set-hub-name" data-i18n="st.digs">⛏ Раскопки</span>
+        <span class="set-hub-val"><span class="set-hub-chev">›</span></span>
+      </button>
+      <button type="button" class="set-hub-row" onclick="showStab('releases')">
+        <span class="set-hub-name" data-i18n="st.releases">Релизы</span>
+        <span class="set-hub-val"><span class="set-hub-chev">›</span></span>
+      </button>
+      <button type="button" class="set-hub-row" onclick="showStab('about')">
+        <span class="set-hub-name" data-i18n="st.about">О сервисе</span>
+        <span class="set-hub-val"><span class="set-hub-chev">›</span></span>
+      </button>
+    </div>
+  </div>
+  <script>try{if(typeof _syncSettingsHub==='function')_syncSettingsHub();}catch(e){}</script>
+</div>
+
+<div class="stab-panel" id="stab-global">
         <div class="block">
           <div class="block-title" data-i18n="s.appearance">🎨 Appearance</div>
           <div class="settings-row">
@@ -101,6 +210,38 @@
           </div>
           <script>try{renderSkinPicker('skin-picker');}catch(e){}</script>
           <script>try{if(window.RpDesigns)RpDesigns.renderPicker('design-picker');}catch(e){}</script>
+        </div>
+
+        <!-- ── Объявление и кнопка для гостей (все темы) ── -->
+        <div class="block mt12 owner-only" id="service-notice-block">
+          <div class="block-title" data-i18n="sn.title">📢 Сообщение для гостей</div>
+          <div class="toggle-row">
+            <div class="toggle-info">
+              <div class="toggle-label" data-i18n="sn.show">Показывать плашку в шапке</div>
+              <div class="toggle-sub" data-i18n="sn.show_sub">Отображается гостям и владельцу во всех темах (Classic, Aurora, Eco).</div>
+            </div>
+            <label class="toggle-wrap"><input type="checkbox" class="toggle-inp" id="s-sn-active"
+              onchange="saveSetting('service-notice-active',this.checked);renderServiceNotice?.()"><div class="toggle-slider"></div></label>
+          </div>
+          <div class="settings-row mt8">
+            <div class="field-group flex1">
+              <label class="lbl" data-i18n="sn.text_lbl">Текст сообщения</label>
+              <input id="s-sn-text" data-i18n-ph="sn.text_ph" placeholder="Например: Обновили качество и добавили перевод лирики"
+                oninput="saveSetting('service-notice-text',this.value);renderServiceNotice?.()"/>
+            </div>
+          </div>
+          <div class="settings-row mt8">
+            <div class="field-group flex1">
+              <label class="lbl" data-i18n="sn.btn_lbl">Текст кнопки (необязательно)</label>
+              <input id="s-sn-btn" data-i18n-ph="sn.btn_ph" placeholder="Открыть бота"
+                oninput="saveSetting('service-notice-btn',this.value);renderServiceNotice?.()"/>
+            </div>
+            <div class="field-group flex1">
+              <label class="lbl" data-i18n="sn.url_lbl">Ссылка кнопки (https:// или /...)</label>
+              <input id="s-sn-url" placeholder="https://t.me/..."
+                oninput="saveSetting('service-notice-url',this.value);renderServiceNotice?.()"/>
+            </div>
+          </div>
         </div>
 
         <!-- ── Круг загрузки в левой панели ── -->
@@ -234,6 +375,21 @@
               <option value="yandex" data-i18n="s.yandex">🟡 Яндекс.Музыка</option>
             </select>
           </div>
+          <div class="field-group mt8 owner-only">
+            <label class="lbl" data-i18n="s.svc_off_title">Сервисы в интерфейсе</label>
+            <div class="toggle-sub" data-i18n="s.svc_off_sub" style="margin-bottom:6px">Снимите галочку, чтобы спрятать сервис в окне Ripster.</div>
+            <div id="s-svc-toggles" style="display:flex;flex-wrap:wrap;gap:6px 14px"></div>
+          </div>
+          <div class="field-group mt8 owner-only">
+            <label class="lbl" data-i18n="sm.settings">Режим источника</label>
+            <div class="toggle-sub" data-i18n="sm.settings_sub" style="margin-bottom:6px">Свои ключи, Премиум Ripster или оба.</div>
+            <button class="btn-orange btn-sm" data-i18n="sm.settings_btn" onclick="RpSourceMode.open()">Изменить режим</button>
+          </div>
+          <div class="field-group mt8 owner-only">
+            <label class="lbl" data-i18n="s.flex_title">Способы отдачи Flex</label>
+            <div class="toggle-sub" data-i18n="s.flex_sub" style="margin-bottom:6px">Как телефоны получают треки.</div>
+            <div id="s-flex-modes"></div>
+          </div>
           <div class="toggle-row">
             <div class="toggle-info">
               <div class="toggle-label" data-i18n="s.tray_label">🗕 Закрытие прячет в трей</div>
@@ -299,11 +455,6 @@
         </div>
 
         <!-- ── Сопряжение с телефоном ── -->
-        <div class="block mt12 owner-only">
-          <label class="lbl" data-i18n="sm.settings">Режим источника</label>
-          <div class="toggle-sub" data-i18n="sm.settings_sub" style="margin-bottom:6px">Свои ключи, Премиум Ripster или оба.</div>
-          <button class="btn-orange btn-sm" data-i18n="sm.settings_btn" onclick="RpSourceMode.open()">Изменить режим</button>
-        </div>
         <div class="block mt12 owner-only">
           <div class="block-title" data-i18n="s.pair_section">📱 Сопряжение с телефоном</div>
           <div style="font-size:11px;color:var(--muted);line-height:1.6;margin-bottom:10px" data-i18n="s.pair_help">
@@ -433,7 +584,8 @@
             </div>
             <div class="field-group">
               <label class="lbl"><span data-i18n="s.dl_path">Путь к загрузчику / main.go</span></label>
-              <input id="s-dlpath" placeholder="./apple-music-downloader" oninput="saveSetting('main-go-path',this.value)"/>
+              <input id="s-dlpath" placeholder="./apple-music-downloader" readonly aria-readonly="true" style="opacity:.7;cursor:not-allowed"/>
+              <div data-i18n-html="s.cfg_yaml_only" style="margin-top:4px;font-size:11px;color:var(--muted);line-height:1.4">Задаётся только в <code>config.yaml</code>: путь к запускаемой программе из интерфейса не меняется — так ни одна страница не подменит то, что запускает Ripster.</div>
             </div>
           </div>
           <div class="field-group mt8">
@@ -690,6 +842,14 @@
                   <option value="hires">Hi-Res · 24-bit (Qobuz / Tidal)</option>
                 </select>
               </div>
+              <div class="field-group">
+                <label class="lbl" data-i18n="pset.fp_style">Стиль полноэкранного плеера</label>
+                <select id="s-player-fp-style" onchange="setFpStyle(this.value)">
+                  <option value="classic" data-i18n="pset.fp_style_classic">Текущий (Ripster)</option>
+                  <option value="apple" data-i18n="pset.fp_style_apple">Чистый минимал</option>
+                  <option value="fullbleed" data-i18n="pset.fp_style_fullbleed">Обложка в край</option>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -796,8 +956,8 @@
               <input id="s-amd-instance" placeholder="wm.wol.moe"
                 oninput="saveSetting('amd-instance-url',this.value)"
                 style="flex:1;font-family:var(--mono);font-size:11px"/>
-              <button onclick="setVal('s-amd-instance','wm.wol.moe');saveSetting('amd-instance-url','wm.wol.moe')" ''' + BTN + '''>wm.wol.moe</button>
-              <button onclick="setVal('s-amd-instance','wm1.wol.moe');saveSetting('amd-instance-url','wm1.wol.moe')" ''' + BTN + '''>wm1.wol.moe</button>
+              <button onclick="setVal('s-amd-instance','wm.wol.moe');saveSetting('amd-instance-url','wm.wol.moe')" style="background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:4px 9px;font-size:10px;cursor:pointer;color:var(--muted2);font-family:var(--mono)">wm.wol.moe</button>
+              <button onclick="setVal('s-amd-instance','wm1.wol.moe');saveSetting('amd-instance-url','wm1.wol.moe')" style="background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:4px 9px;font-size:10px;cursor:pointer;color:var(--muted2);font-family:var(--mono)">wm1.wol.moe</button>
             </div>
           </div>
           <div class="field-group">
@@ -1159,13 +1319,26 @@
           // User click → persist the choice AND highlight it.
           function setAppleWrapper(v){
             try{ saveSetting('apple-wrapper', v); }catch(e){}
+            var curPub = (((window.S && S.config) || {})['apple-public-mode'] || 'off');
+            if(v==='public'){
+              if(curPub !== 'manual_region'){
+                try{ saveSetting('apple-public-mode', 'only'); _hlPublicMode('only'); }catch(e){}
+              }
+              try{ toast('Apple: Публичный wrapper (wm.wol.moe)', 'var(--green)'); }catch(e){}
+              try{ refreshPublicWrapperStatus(true); }catch(e){}
+            } else if(v==='lite'){
+              if(curPub === 'only' || curPub === 'manual_region'){
+                try{ saveSetting('apple-public-mode', 'off'); _hlPublicMode('off'); }catch(e){}
+              }
+              try{ toast('Apple: Wrapper Lite (127.0.0.1:12340)', 'var(--blue)'); }catch(e){}
+              try{ refreshLiteWrapperStatus(true); }catch(e){}
+            } else if(v==='auto'){
+              if(curPub === 'only'){
+                try{ saveSetting('apple-public-mode', 'on_region'); _hlPublicMode('on_region'); }catch(e){}
+              }
+              try{ toast('Apple: Авто-маршрутизация', 'var(--muted2)'); }catch(e){}
+            }
             _hlAppleWrapper(v);
-            // Выбор «Публичный» без честного статуса — это обещание, которое
-            // никто не проверял. Спросим сразу, а не через минуту.
-            if(v==='public'){ try{ refreshPublicWrapperStatus(true); }catch(e){} }
-            // Lite — тот же класс вранья: выбор обещает второй бэкенд, которого
-            // может не быть (не собран, не поднят, не залогинен). Спросим сразу.
-            if(v==='lite'){ try{ refreshLiteWrapperStatus(true); }catch(e){} }
           }
           // ── ЧЕСТНЫЙ индикатор Wrapper Lite (свой контейнер на петле) ──────
           let _liteBusy = false, _liteAt = 0;
@@ -1682,15 +1855,16 @@
           <div class="settings-grid mt8">
             <div class="field-group">
               <label class="lbl">N_m3u8DL-RE path</label>
-              <input id="s-nm3u8" placeholder="N_m3u8DL-RE" style="font-family:var(--mono);font-size:11px"
-                oninput="saveSetting('gamdl-nm3u8dlre-path',this.value)"/>
+              <input id="s-nm3u8" placeholder="N_m3u8DL-RE" readonly aria-readonly="true"
+                style="font-family:var(--mono);font-size:11px;opacity:.7;cursor:not-allowed"/>
             </div>
             <div class="field-group">
               <label class="lbl">FFmpeg path</label>
-              <input id="s-ffmpeg" placeholder="ffmpeg" style="font-family:var(--mono);font-size:11px"
-                oninput="saveSetting('gamdl-ffmpeg-path',this.value)"/>
+              <input id="s-ffmpeg" placeholder="ffmpeg" readonly aria-readonly="true"
+                style="font-family:var(--mono);font-size:11px;opacity:.7;cursor:not-allowed"/>
             </div>
           </div>
+          <div data-i18n-html="s.cfg_yaml_only" style="margin-top:4px;font-size:11px;color:var(--muted);line-height:1.4">Задаётся только в <code>config.yaml</code>: путь к запускаемой программе из интерфейса не меняется — так ни одна страница не подменит то, что запускает Ripster.</div>
 
           <div class="divider mt12"></div>
 
@@ -2004,6 +2178,7 @@
             <div class="field-group">
               <label class="lbl"><span data-i18n="s.def_quality">Качество по умолчанию</span></label>
               <select id="s-deezer-qual" onchange="saveSetting('deezer-quality',this.value)">
+                <option value="flac24" data-i18n="s.dz_hires">FLAC Hi-Res — 24 бит (где есть у трека)</option>
                 <option value="flac">FLAC — Lossless</option>
                 <option value="mp3_320">MP3 320kbps</option>
                 <option value="mp3_128">MP3 128kbps</option>

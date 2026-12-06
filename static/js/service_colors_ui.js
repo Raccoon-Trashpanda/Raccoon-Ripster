@@ -327,7 +327,28 @@ async function chooseUrlSvc(url, quality, srcSvc, targetSvc) {
   await _doAddUrl(url, quality, targetSvc);
 }
 
+// Guest-direct dispatch: веб-гость + сервис, который умеем тянуть ПРЯМО в
+// устройство (Apple/Deezer/Qobuz) → качаем в браузере гостя, байты мимо нашего
+// сервера и мимо очереди (ОДИН раз, а не сервер→потом устройство). Владелец/бот:
+// все shouldHandle → false → штатная серверная очередь. Прямые модули домашние
+// (в зеркале их нет) — гарды по window делают это инертным в зеркале.
+// Единая точка и для вставки ССЫЛКИ, и для кнопок ⬇ на карточках поиска/альбома.
+function _tryGuestDirect(url) {
+  if (!url) return false;
+  if (window.AppleWeb && AppleWeb.shouldHandle && AppleWeb.shouldHandle(url)) { AppleWeb.open(url); return true; }
+  if (window.deezerShouldHandle && deezerShouldHandle(url)) { deezerDirectFromUrl(url); return true; }
+  if (window.qobuzShouldHandle && qobuzShouldHandle(url)) { qobuzDirectFromUrl(url); return true; }
+  return false;
+}
+
 async function _doAddUrl(url, quality, svc) {
+  // Веб-гость → прямой путь в устройство (мимо очереди). Владелец/бот — очередь.
+  if (_tryGuestDirect(url)) {
+    const inp = document.getElementById('url-input');
+    if (inp) inp.value = '';
+    if (typeof detectUrlService === 'function') detectUrlService('');
+    return;
+  }
   const r = await api('POST','/api/queue/add',{url,quality});
   if(r.ok) {
     document.getElementById('url-input').value='';
@@ -437,16 +458,87 @@ function _qiCoverThumb(url) {
   catch (e) { return url; }
 }
 
+// ── Вкладки очереди владельца: «Мои задачи» / «Гостевые задачи» ──────────
+// Сервер помечает каждую задачу в снимке владельца полем `who`
+// ('owner' | 'guest' | 'bot'). Гостю это поле не приходит: его снимок и так
+// состоит только из его задач, поэтому у него всё остаётся в основном списке.
+let _queueTab = 'mine';
+try { if (localStorage.getItem('rp-queue-tab') === 'guests') _queueTab = 'guests'; } catch {}
+
+function _isGuestTask(task) { return !!task.who && task.who !== 'owner'; }
+
+function setQueueTab(tab) {
+  _queueTab = tab === 'guests' ? 'guests' : 'mine';
+  try { localStorage.setItem('rp-queue-tab', _queueTab); } catch {}
+  renderQueue();
+}
+
+// Компактная строка на задачу: гостей может быть тысячи, полные карточки
+// (обложка, треклист, кнопки) здесь не нужны — только кто, что и как идёт.
+function _renderGuestQueue(tasks) {
+  const box = document.getElementById('queue-guest-list');
+  if (!box) return;
+  if (!tasks.length) { box.innerHTML = `<div class="qg-empty">${esc(t('q.guests_empty'))}</div>`; return; }
+  const order = { running: 0, queued: 1 };
+  const rows = tasks.slice().sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2));
+  box.innerHTML = rows.map(tk => {
+    const m = tk.meta || {};
+    const title = [m.artist, m.title || m.album].filter(Boolean).join(' — ') || tk.url || tk.id;
+    const kind = tk.who === 'bot' ? t('q.guest_kind_bot') : t('q.guest_kind_link');
+    const who = tk.who_name ? `${kind} · ${tk.who_name}` : kind;
+    let st = '…', cls = '';
+    if (tk.status === 'running') { st = Math.max(0, Math.min(100, Math.round(tk.progress || 0))) + '%'; cls = 'run'; }
+    else if (tk.status === 'done') st = '✓';
+    else if (tk.status === 'error' || tk.status === 'failed') { st = '✕'; cls = 'err'; }
+    return `<div class="qg-row" data-id="${esc(tk.id)}" title="${esc(tk.url || '')}">`
+      + `<span class="qg-dot" style="background:${_svcColor(tk.service || m.service)}"></span>`
+      + `<span class="qg-title">${esc(title)}</span>`
+      + `<span class="qg-who">${esc(who)}</span>`
+      + `<span class="qg-st ${cls}">${esc(st)}</span></div>`;
+  }).join('');
+}
+
+// Живой процент в гостевой строке на каждое 'progress' — без перерисовки списка.
+function guestQueueProgress(task) {
+  if (!task || !_isGuestTask(task) || _queueTab !== 'guests' || task.status !== 'running') return;
+  const cell = document.querySelector(`#queue-guest-list .qg-row[data-id="${task.id}"] .qg-st`);
+  if (cell) cell.textContent = Math.max(0, Math.min(100, Math.round(task.progress || 0))) + '%';
+}
+
 function renderQueue() {
   const el = document.getElementById('queue-list');
   const empty = document.getElementById('queue-empty');
   if (!el || !empty) return;   // views/queue.html приезжает асинхронно: до его загрузки рисовать нечего (JS-ошибка из отчёта 080)
-  if(!S.queue.length){ empty.style.display='flex'; el.innerHTML=''; el.appendChild(empty); return; }
+
+  // Вкладки показываются только там, где видна хозяйская обвязка (.owner-only);
+  // где её прячет CSS (гость, Mini App), гостевые задачи не отделяем — иначе
+  // они пропали бы из вида без способа их открыть.
+  const tabs = document.getElementById('queue-tabs');
+  const gbox = document.getElementById('queue-guest-list');
+  if (tabs) tabs.style.display = 'flex';
+  const split = !!(tabs && tabs.offsetParent && gbox);
+  const guestTasks = split ? S.queue.filter(_isGuestTask) : [];
+  const mine = split ? S.queue.filter(tk => !_isGuestTask(tk)) : S.queue;
+  if (split) {
+    const nEl = document.getElementById('queue-guest-n');
+    const active = guestTasks.filter(tk => tk.status === 'queued' || tk.status === 'running').length;
+    if (nEl) nEl.textContent = guestTasks.length ? (active ? `${active}/${guestTasks.length}` : String(guestTasks.length)) : '';
+    tabs.querySelectorAll('.queue-tab').forEach(b => b.classList.toggle('active', b.dataset.qtab === _queueTab));
+    const showGuests = _queueTab === 'guests';
+    gbox.style.display = showGuests ? '' : 'none';
+    el.style.display = showGuests ? 'none' : '';
+    if (showGuests) _renderGuestQueue(guestTasks);
+  } else if (gbox) {
+    gbox.style.display = 'none';
+    el.style.display = '';
+  }
+
+  if(!mine.length){ empty.style.display='flex'; el.querySelectorAll('.qi').forEach(n=>n.remove()); if(empty.parentNode!==el) el.appendChild(empty); _queueBadge(mine); return; }
   empty.style.display='none';
 
   // keep existing items, add/remove as needed
   const existing = new Map([...el.querySelectorAll('.qi')].map(n=>[n.dataset.id,n]));
-  const ids = new Set(S.queue.map(t=>t.id));
+  const ids = new Set(mine.map(t=>t.id));
 
   // remove gone — play exit animation instead of instant removal (task 064).
   var goneNodes = [];
@@ -463,7 +555,7 @@ function renderQueue() {
     goneNodes.forEach(function(n) { n.remove(); });
   }
 
-  S.queue.forEach(task=>{
+  mine.forEach(task=>{
     // Per-task try/catch: a single malformed task (missing meta etc.) must NOT
     // throw out of forEach and abort the loop — that left every task AFTER it
     // unrendered ("some tasks show, some don't"). Skip the bad one, keep going.
@@ -478,8 +570,100 @@ function renderQueue() {
     }
   });
 
-  // badge
-  const pending = S.queue.filter(t=>t.status==='queued').length;
+  _queueBadge(mine);
+  if (typeof renderPcQueueDrawer === 'function') renderPcQueueDrawer();
+}
+
+function togglePcQueueDrawer(forceState) {
+  const el = document.getElementById('pc-queue-drawer');
+  if (!el) return;
+  const open = (typeof forceState === 'boolean') ? forceState : !el.classList.contains('open');
+  el.classList.toggle('open', open);
+  document.body.classList.toggle('pc-qd-open', open);
+  el.setAttribute('aria-hidden', open ? 'false' : 'true');
+  try { localStorage.setItem('rp-pc-qd-open', open ? '1' : '0'); } catch (_) {}
+}
+
+function renderPcQueueDrawer() {
+  const list = (typeof S !== 'undefined' && Array.isArray(S.queue)) ? S.queue : [];
+  const activeN = list.filter(t => t.status === 'running' || t.status === 'queued').length;
+  const tbCnt = document.getElementById('tb-q-count');
+  const qdCnt = document.getElementById('pc-qd-cnt');
+  if (tbCnt) tbCnt.textContent = String(activeN || list.length);
+  if (qdCnt) qdCnt.textContent = String(list.length);
+
+  const box = document.getElementById('pc-qd-list');
+  if (!box) return;
+  if (!list.length) {
+    box.innerHTML = `<div class="pc-qd-empty">${typeof t === 'function' ? esc(t('q.empty')) : ''}</div>`;
+    return;
+  }
+  const ordered = list.slice().reverse().slice(0, 30);
+  box.innerHTML = ordered.map(tk => {
+    const m = tk.meta || {};
+    const title = m.title || tk.url || tk.id || '—';
+    const artist = m.artist || (tk.service || '').toUpperCase();
+    const art = m.artworkUrl || m.cover || '';
+    const pct = Math.max(0, Math.min(100, Number(tk.progress || (tk.status === 'done' ? 100 : 0))));
+    const cls = tk.status === 'done' ? 'is-done' : (tk.status === 'error' ? 'is-err' : '');
+    const stText = tk.status === 'running' ? `${pct}%` : (tk.status === 'done' ? '✓' : (tk.status === 'error' ? '✗' : '⏳'));
+    return `<div class="pc-qd-item ${cls}">` +
+      (art ? `<img class="pc-qd-art" src="${esc(art)}" loading="lazy" alt=""/>` : `<div class="pc-qd-art"></div>`) +
+      `<div class="pc-qd-meta">` +
+        `<div class="pc-qd-name" title="${esc(title)}">${esc(title)}</div>` +
+        `<div class="pc-qd-sub"><span>${esc(artist)}</span><span class="pc-qd-q">${esc(tk.quality || tk.service || '')}</span><span>${stText}</span></div>` +
+        `<div class="pc-qd-bar"><i style="width:${pct}%"></i></div>` +
+      `</div>` +
+    `</div>`;
+  }).join('');
+}
+
+(function _initPcQueueDrawer() {
+  try {
+    if (window.innerWidth >= 1024 && localStorage.getItem('rp-pc-qd-open') === '1') {
+      document.addEventListener('DOMContentLoaded', () => togglePcQueueDrawer(true), { once: true });
+    }
+  } catch (_) {}
+})();
+
+function renderServiceNotice() {
+  const cfg = (window.S && S.config) || {};
+  const active = !!cfg['service-notice-active'];
+  const text = String(cfg['service-notice-text'] || '').trim();
+  const existing = document.getElementById('rp-service-notice');
+  if (!active || !text) {
+    if (existing) existing.remove();
+    return;
+  }
+  const key = 'rp-sn-dismissed:' + text.slice(0, 64);
+  try { if (sessionStorage.getItem(key) === '1') { if (existing) existing.remove(); return; } } catch (_) {}
+  const main = document.querySelector('.main') || document.querySelector('.app');
+  if (!main) return;
+  let box = existing;
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'rp-service-notice';
+    box.className = 'rp-service-notice';
+    main.insertBefore(box, main.firstChild);
+  }
+  const btnLbl = String(cfg['service-notice-btn'] || '').trim();
+  const btnUrl = String(cfg['service-notice-url'] || '').trim();
+  const safeHref = /^https?:\/\//i.test(btnUrl) || btnUrl.startsWith('/') ? btnUrl : '';
+  box.innerHTML =
+    `<div class="rp-sn-text">📢 ${esc(text)}</div>` +
+    (btnLbl && safeHref ? `<a class="rp-sn-btn" href="${esc(safeHref)}" target="_blank" rel="noopener">${esc(btnLbl)}</a>` : '') +
+    `<button type="button" class="rp-sn-close" aria-label="Close">✕</button>`;
+  const clsBtn = box.querySelector('.rp-sn-close');
+  if (clsBtn) clsBtn.onclick = () => {
+    try { sessionStorage.setItem(key, '1'); } catch (_) {}
+    box.remove();
+  };
+}
+document.addEventListener('DOMContentLoaded', () => setTimeout(renderServiceNotice, 400), { once: true });
+
+// Значок на пункте меню — ожидающие ТВОИ задачи; гостевые считает своя вкладка.
+function _queueBadge(list) {
+  const pending = list.filter(t=>t.status==='queued').length;
   const badge = document.getElementById('queue-badge');
   if (!badge) return;
   if(pending>0){ badge.textContent=pending; badge.style.display=''; }
@@ -692,6 +876,20 @@ function buildQueueItem(task) {
   const _st       = _qiStatusChip(task);
   const _acts =
     (task.service==='spotify' ? `<button class="dl-action-btn" onclick="isrcUpgrade('${task.id}')" title="🎯 ${t('q.isrc_upgrade')}" style="--c:#c084f5">${RP_QI_ICO.target}</button>` : '') +
+    // Прямое скачивание НА УСТРОЙСТВО (трек → файл, альбом → zip). Отдаётся
+    // стримом в браузер гостя через /api/download-file. На больших альбомах
+    // через serveo-туннель упрётся в лимит — для них рядом есть 🔗 (gofile).
+    // Qobuz — особый случай: байты летят с CDN Qobuz ПРЯМО в браузер гостя
+    // (qobuz_direct.js), мимо нашего сервера/туннеля; теги+обложку браузер
+    // вшивает сам (бит-в-бит). Лимита туннеля тут нет даже на больших альбомах.
+    // Deezer тут НЕ особый случай: с 11.2026 его CDN (cdnt-stream / f-cdnt-stream
+    // .dzcdn.net) отдаёт Access-Control-Allow-Origin только www.deezer.com, и
+    // браузер падал «Load failed». Файл на сервере уже лежит — отдаём его штатно.
+    (task.status==='done' ? (task.service==='qobuz'
+      ? `<button class="dl-action-btn dl-btn" onclick="qobuzDownloadFromTask('${task.id}')" title="${t('q.download_device')}" style="--c:#3ecfaa">${RP_QI_ICO.dl}${(task._dl_file||0)>0?`<span class="dl-cnt">${task._dl_file}</span>`:''}</button>`
+      : trackCount>1
+      ? `<button class="dl-action-btn dl-zip-btn" onclick="downloadTaskZip('${task.id}')" title="${t('q.download_device')}" style="--c:#3ecfaa">${RP_QI_ICO.dl}${(task._dl_zip||0)>0?`<span class="dl-cnt">${task._dl_zip}</span>`:''}</button>`
+      : `<button class="dl-action-btn dl-btn" onclick="downloadTask('${task.id}')" title="${t('q.download_device')}" style="--c:#3ecfaa">${RP_QI_ICO.dl}${(task._dl_file||0)>0?`<span class="dl-cnt">${task._dl_file}</span>`:''}</button>`) : '') +
     (task.status==='done' ? `<button class="dl-action-btn dl-cloud-btn" onclick="uploadToCloud('${task.id}',this)" title="${t('q.gofile')}" style="--c:#f0a050">${RP_QI_ICO.link}${(task._dl_gofile||0)>0?`<span class="dl-cnt">${task._dl_gofile}</span>`:''}</button>` : '') +
     ((task.status==='error'||task.status==='cancelled'||_partial) ? `<button class="dl-action-btn" onclick="retryTask('${task.id}')" title="↺ ${t('q.retry_missing')}" style="--c:#ffd60a">↺</button>` : '');
 
@@ -703,7 +901,7 @@ function buildQueueItem(task) {
   // а текст — он уезжает в DOM каждого ряда и взрывается на обратных кавычках
   // (08.08.2026 очередь перестала рисоваться целиком).
   el.innerHTML = `
-    <div class="qi-art">${m?.artworkUrl?`<img src="${esc(_qiCoverThumb(m.artworkUrl))}" data-cover data-lightbox data-lightbox-src="${esc(m.artworkUrl)}" onload="this.classList.add('loaded')" style="cursor:zoom-in" loading="lazy"/>`:'🎵'}</div>
+    <div class="qi-art">${(m?.artworkUrl||m?.cover)?`<img src="${esc(_qiCoverThumb(m.artworkUrl||m.cover))}" data-cover data-lightbox data-lightbox-src="${esc(m.artworkUrl||m.cover)}" onload="this.classList.add('loaded')" style="cursor:zoom-in" loading="lazy"/>`:'🎵'}</div>
     <div class="qi-body">
       <div class="qi-l1">
         <span class="qi-title">${esc(_qiHead)}</span>

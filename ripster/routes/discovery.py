@@ -86,8 +86,9 @@ def _sp_label_cache_save() -> None:
         good = {k: v for k, v in _sp_label_cache.items() if isinstance(v, str) and v.strip()}
         if not good:
             return
-        _sp_label_cache_path().write_text(_j.dumps(good, ensure_ascii=False, indent=1),
-                                          encoding="utf-8")
+        from ripster.atomic_io import atomic_write_text  # аудит 2026-11, S3-F9
+        atomic_write_text(_sp_label_cache_path(), _j.dumps(good, ensure_ascii=False, indent=1),
+                          encoding="utf-8")
     except Exception as e:                       # noqa: BLE001
         print(f"[label] кэш лейблов не сохранён: {e!r}", flush=True)
 _sp_rate_limit_until: float = 0.0   # epoch-seconds; Spotify API blocked until this time
@@ -442,6 +443,149 @@ async def lyrics(artist: str = "", track: str = "", album: str = "", duration: i
                                deezer_id=deezer_id)
 
 
+_LYRICS_TR_CACHE: dict[tuple[str, str], list[str]] = {}
+
+
+@router.post("/api/lyrics/translate")
+async def lyrics_translate(body: dict):
+    """Batch-translate lyrics lines via Google Translate endpoint with in-memory LRU cache."""
+    import hashlib
+    lines = (body or {}).get("lines") or []
+    target = str((body or {}).get("target") or "ru").strip().lower()[:5] or "ru"
+    if not isinstance(lines, list) or not lines:
+        return {"ok": True, "lines": []}
+    clean_lines = [str(x or "").strip() for x in lines[:250]]
+    key_hash = hashlib.sha1("\n".join(clean_lines).encode("utf-8")).hexdigest()
+    ck = (target, key_hash)
+    if ck in _LYRICS_TR_CACHE:
+        return {"ok": True, "lines": _LYRICS_TR_CACHE[ck], "cached": True}
+
+    non_empty_idx = [i for i, s in enumerate(clean_lines) if s and s not in ("♪", "·", "...")]
+    out = [""] * len(clean_lines)
+    if not non_empty_idx:
+        return {"ok": True, "lines": out}
+
+    # Join with unique separator so translator preserves line count in a single HTTP request.
+    sep = "\n@@RPSEP@@\n"
+    joined = sep.join(clean_lines[i] for i in non_empty_idx)
+    translated_full = ""
+    last_err = ""
+    # 1. Try clients5.google.com/translate_a/t (reliable on VPS IPs where /m returns 429)
+    try:
+        import re as _re
+        import html as _html
+        async with _HTTP.ashared(channel="api") as c:
+            r = await c.post(
+                "https://clients5.google.com/translate_a/t",
+                data={"client": "dict-chrome-ex", "sl": "auto", "tl": target, "q": joined},
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
+                timeout=12,
+            )
+            if r.status_code == 200:
+                j = r.json()
+                if isinstance(j, list) and j:
+                    first = j[0]
+                    if isinstance(first, list) and first:
+                        translated_full = str(first[0] or "").strip()
+                    elif isinstance(first, str):
+                        translated_full = first.strip()
+            else:
+                last_err = f"clients5 HTTP {r.status_code}"
+    except Exception as e:
+        last_err = str(e)
+
+    # 2. Fallback: mobile Google Translate page
+    if not translated_full:
+        try:
+            async with _HTTP.ashared(channel="api") as c:
+                r = await c.get(
+                    "https://translate.google.com/m",
+                    params={"sl": "auto", "tl": target, "q": joined},
+                    headers={"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)"},
+                    timeout=12,
+                )
+                if r.status_code == 200:
+                    m = _re.search(r'<div class="result-container">(.*?)</div>', r.text, _re.S)
+                    if m:
+                        translated_full = _html.unescape(m.group(1)).strip()
+                else:
+                    last_err = f"HTTP {r.status_code}"
+        except Exception as e:
+            last_err = str(e)
+
+    # 3. Fallback: MyMemory API (for short/medium texts when Google 429s)
+    if not translated_full and len(joined) <= 1500:
+        try:
+            src_lang = "en" if target != "en" else "ru"
+            async with _HTTP.ashared(channel="api") as c:
+                r = await c.get(
+                    "https://api.mymemory.translated.net/get",
+                    params={"q": joined[:480], "langpair": f"{src_lang}|{target}"},
+                    timeout=12,
+                )
+                if r.status_code == 200:
+                    j = r.json() or {}
+                    txt = str(((j.get("responseData") or {}).get("translatedText")) or "").strip()
+                    if txt and "MYMEMORY WARNING" not in txt.upper():
+                        translated_full = txt
+        except Exception as e:
+            last_err = str(e)
+
+    # 2. Fallback: public_llm_gate (free LLM on server, no proxy)
+    if not translated_full:
+        try:
+            import asyncio as _asyncio
+            import os as _os
+            import sys as _sys
+            from pathlib import Path as _Path
+            _tools = str(_Path(__file__).resolve().parent.parent.parent / "tools")
+            if _tools not in _sys.path:
+                _sys.path.insert(0, _tools)
+            _os.environ.setdefault("RIPSTER_LLM_PROXY", "")
+            import public_llm_gate as _gate
+            prompt = (
+                f"Translate each numbered line below into {target}. "
+                f"Keep the exact same line count and numbering (1., 2., ...), output ONLY the translated lines:\n\n"
+                + "\n".join(f"{k+1}. {clean_lines[i]}" for k, i in enumerate(non_empty_idx))
+            )
+            res = await _asyncio.to_thread(
+                _gate.ask, prompt, model="deepseek/deepseek-v4.1-flash:free", max_tokens=1500, timeout=15, attempts=1
+            )
+            if res and res.get("ok") and res.get("text"):
+                raw_lines = []
+                for ln in res["text"].splitlines():
+                    ln = ln.strip()
+                    if not ln:
+                        continue
+                    ln = _re.sub(r"^\d+\.\s*", "", ln)
+                    raw_lines.append(ln)
+                for pos, idx in enumerate(non_empty_idx):
+                    out[idx] = raw_lines[pos] if pos < len(raw_lines) else ""
+                if len(_LYRICS_TR_CACHE) >= 256:
+                    _LYRICS_TR_CACHE.pop(next(iter(_LYRICS_TR_CACHE)))
+                _LYRICS_TR_CACHE[ck] = out
+                return {"ok": True, "lines": out, "provider": "llm"}
+        except Exception as e:
+            last_err = str(e)
+
+    if not translated_full:
+        return {"ok": False, "error": last_err or "Translate unavailable", "lines": out}
+
+    parts = translated_full.split("@@RPSEP@@")
+    if len(parts) == len(non_empty_idx):
+        for idx, tr in zip(non_empty_idx, parts):
+            out[idx] = tr.strip()
+    else:
+        raw_lines = [ln.strip() for ln in translated_full.splitlines() if "@@RPSEP@@" not in ln]
+        for pos, idx in enumerate(non_empty_idx):
+            out[idx] = raw_lines[pos] if pos < len(raw_lines) else ""
+
+    if len(_LYRICS_TR_CACHE) >= 256:
+        _LYRICS_TR_CACHE.pop(next(iter(_LYRICS_TR_CACHE)))
+    _LYRICS_TR_CACHE[ck] = out
+    return {"ok": True, "lines": out}
+
+
 async def lyrics_ladder(artist: str, track: str, album: str = "", duration: int = 0,
                         path: str = "", apple_id: str = "", isrc: str = "",
                         tidal_id: str = "", spotify_id: str = "", deezer_id: str = "",
@@ -492,7 +636,7 @@ async def lyrics_ladder(artist: str, track: str, album: str = "", duration: int 
     if words and track:
         try:
             from ripster import apple_lyrics
-            wl = await apple_lyrics.word_lyrics(track, artist, isrc)
+            wl = await apple_lyrics.word_lyrics(track, artist, isrc, apple_id=apple_id)
         except Exception:  # noqa: BLE001
             wl = None
         if wl and wl.get("lines"):
@@ -693,10 +837,14 @@ async def api_search(q: str, service: str = "apple", type: str = "album", limit:
             from fastapi import HTTPException as _HTTPException
             gm  = _get_gm()
             sid = gm.get_session_id_from_request(request)
-            if sid and gm.get_session(sid):
-                if not gm.check_rate(sid):
+            # Владелец с застрявшей гостевой кукой — не гость (resolve_role, 10.11.2026).
+            from ripster.auth import resolve_role as _rr, ROLE_GUEST as _RG
+            if sid and gm.get_session(sid) and _rr(request) == _RG:
+                # Отдельный, щедрый лимит для поиска (не лимит queue/add): листать
+                # сервисы в выпадашке нельзя наказывать лимитом скачиваний.
+                if not gm.check_search_rate(sid):
                     raise _HTTPException(429, "Too many requests, please wait")
-                gm.record_rate(sid)
+                gm.record_search_rate(sid)
         except Exception as exc:
             from fastapi import HTTPException as _HTTPException
             if isinstance(exc, _HTTPException):
@@ -765,8 +913,10 @@ async def _with_artist_discography(q: str, service: str, country: str, result: d
         if not hit:
             return result
         from ripster.engines import get_engine
+        from ripster import premium_search as _ps
         disco = await asyncio.wait_for(
-            get_engine(_ENGINE_SERVICES[service]).get_artist(str(hit["id"]), "album,single,ep", _config), 8)
+            get_engine(_ENGINE_SERVICES[service]).get_artist(
+                str(hit["id"]), "album,single,ep", await _ps.cfg_view(_config, service)), 8)
     except Exception:                                          # noqa: BLE001
         return result
     have = {str(r.get("id")) for r in result["results"] if r.get("id")}
@@ -2767,6 +2917,18 @@ async def _search_tidal(q: str, ent: str, limit: int) -> dict:
                 return {"results": [], "error_key": "err.tidal_token_expired",
                         "error": "Tidal: токен не принят даже после перевыпуска из refresh "
                                  "— нужен новый вход в Settings → Tidal."}
+            if r.status_code == 429:
+                # 22.11.2026: пустое тело 429 разбиралось как JSON → «Expecting value…».
+                from ripster import tidal_cooldown as _tcd
+                _u = _tcd.until_hhmm()
+                return {"results": [], "error_key": "err.tidal_rate_limited",
+                        "error_args": {"until": _u},
+                        "error": f"Tidal временно ограничил запросы (до {_u}) — поиск Tidal "
+                                 f"вернётся сам, остальные сервисы работают."}
+            if r.status_code != 200:
+                return {"results": [], "error_key": "err.tidal_http",
+                        "error_args": {"status": r.status_code},
+                        "error": f"Tidal ответил {r.status_code} — повтори позже."}
             data = r.json()
         results = []
         for item in data.get("items") or []:

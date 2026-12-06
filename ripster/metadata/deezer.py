@@ -7,6 +7,111 @@ from typing import Optional
 import httpx
 
 
+def _load_deezer_arl() -> str:
+    try:
+        from pathlib import Path
+        import yaml
+        base = Path(__file__).resolve().parents[2]
+        for p in (base / "tokens" / "deezer.yaml", base / "config.yaml"):
+            if not p.is_file():
+                continue
+            cfg = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+            arl = str(cfg.get("deezer-arl") or "").strip()
+            if arl:
+                return arl
+            for a in (cfg.get("deezer-accounts") or []):
+                if isinstance(a, dict) and a.get("enabled", True) is not False:
+                    cand = str(a.get("arl") or a.get("deezer-arl") or "").strip()
+                    if cand:
+                        return cand
+    except Exception:
+        pass
+    return ""
+
+
+async def fetch_gw_deezer(tp: str, id_: str) -> Optional[dict]:
+    """Fallback to authenticated gw-light.php for NZ/early releases or public API quota limits."""
+    arl = _load_deezer_arl()
+    if not arl or tp not in ("album", "track"):
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=10, cookies={"arl": arl}) as c:
+            ud = await c.post(
+                "https://www.deezer.com/ajax/gw-light.php",
+                params={"method": "deezer.getUserData", "api_version": "1.0", "api_token": "null"},
+            )
+            tok = ((ud.json() or {}).get("results") or {}).get("checkForm") or ""
+            if not tok:
+                return None
+            if tp == "album":
+                r = await c.post(
+                    "https://www.deezer.com/ajax/gw-light.php",
+                    params={"method": "deezer.pageAlbum", "api_version": "1.0", "api_token": tok},
+                    json={"alb_id": str(id_), "lang": "en", "tab": 0},
+                )
+                res = (r.json() or {}).get("results") or {}
+                data = res.get("DATA") or {}
+                if not data.get("ALB_ID"):
+                    return None
+                songs = (res.get("SONGS") or {}).get("data") or []
+                pic = str(data.get("ALB_PICTURE") or "")
+                cov_xl = f"https://e-cdns-images.dzcdn.net/images/cover/{pic}/1000x1000-000000-80-0-0.jpg" if pic else ""
+                cov_big = f"https://e-cdns-images.dzcdn.net/images/cover/{pic}/500x500-000000-80-0-0.jpg" if pic else ""
+                return {
+                    "id": str(data.get("ALB_ID") or id_),
+                    "title": data.get("ALB_TITLE") or "—",
+                    "artist": {"name": data.get("ART_NAME") or "—"},
+                    "release_date": str(data.get("DIGITAL_RELEASE_DATE") or data.get("PHYSICAL_RELEASE_DATE") or "")[:10],
+                    "nb_tracks": int(data.get("NUMBER_TRACK") or len(songs) or 0),
+                    "label": str(data.get("LABEL_NAME") or ""),
+                    "upc": str(data.get("UPC") or ""),
+                    "explicit_lyrics": bool((data.get("EXPLICIT_ALBUM_CONTENT") or {}).get("EXPLICIT_LYRICS_STATUS") == 1),
+                    "cover_xl": cov_xl,
+                    "cover_big": cov_big,
+                    "duration": sum(int(s.get("DURATION") or 0) for s in songs),
+                    "tracks": {
+                        "data": [
+                            {
+                                "id": str(s.get("SNG_ID") or ""),
+                                "title": s.get("SNG_TITLE") or "",
+                                "duration": int(s.get("DURATION") or 0),
+                                "artist": {"name": s.get("ART_NAME") or data.get("ART_NAME") or ""},
+                                "track_position": int(s.get("TRACK_NUMBER") or 0) or None,
+                                "disk_number": int(s.get("DISK_NUMBER") or 1),
+                            }
+                            for s in songs
+                        ]
+                    },
+                }
+            if tp == "track":
+                r = await c.post(
+                    "https://www.deezer.com/ajax/gw-light.php",
+                    params={"method": "song.getListData", "api_version": "1.0", "api_token": tok},
+                    json={"sng_ids": [str(id_)]},
+                )
+                items = ((r.json() or {}).get("results") or {}).get("data") or []
+                if not items:
+                    return None
+                s = items[0]
+                pic = str(s.get("ALB_PICTURE") or "")
+                cov_xl = f"https://e-cdns-images.dzcdn.net/images/cover/{pic}/1000x1000-000000-80-0-0.jpg" if pic else ""
+                return {
+                    "id": str(s.get("SNG_ID") or id_),
+                    "title": s.get("SNG_TITLE") or "—",
+                    "artist": {"name": s.get("ART_NAME") or "—"},
+                    "album": {"title": s.get("ALB_TITLE") or "—", "cover_xl": cov_xl, "cover_big": cov_xl},
+                    "release_date": str(s.get("DIGITAL_RELEASE_DATE") or s.get("PHYSICAL_RELEASE_DATE") or "")[:10],
+                    "track_position": s.get("TRACK_NUMBER"),
+                    "disk_number": s.get("DISK_NUMBER"),
+                    "isrc": str(s.get("ISRC") or ""),
+                    "explicit_lyrics": bool(s.get("EXPLICIT_LYRICS")),
+                    "duration": int(s.get("DURATION") or 0),
+                }
+    except Exception:
+        return None
+    return None
+
+
 async def fetch_meta_deezer(url: str) -> Optional[dict]:
     """Fetch album/track/playlist/artist metadata from the public Deezer API.
 
@@ -29,11 +134,11 @@ async def fetch_meta_deezer(url: str) -> Optional[dict]:
 
         async with httpx.AsyncClient(timeout=8) as c:
             r = await c.get(f"https://api.deezer.com/{tp}/{id_}")
-            if r.status_code != 200:
+            d = r.json() if r.status_code == 200 else {"error": True}
+        if not isinstance(d, dict) or "error" in d:
+            d = await fetch_gw_deezer(tp, id_)
+            if not d:
                 return None
-            d = r.json()
-        if "error" in d:
-            return None
 
         if tp == "album":
             tracks = []

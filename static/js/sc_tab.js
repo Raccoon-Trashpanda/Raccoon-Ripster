@@ -383,26 +383,68 @@ function _relSrcHost() {
   anchor.parentNode.insertBefore(el, anchor);
   return el;
 }
+let _relSrcPopOpen = false;
+function _relSrcBindOutside() {
+  if (window._relSrcOutsideBound) return;
+  window._relSrcOutsideBound = true;
+  document.addEventListener('click', (e) => {
+    if (!_relSrcPopOpen) return;
+    const host = document.getElementById('rel-src-toggles');
+    if (host && host.contains(e.target)) return;
+    _relSrcPopOpen = false;
+    const pop = host && host.querySelector('.rel-src-pop');
+    const btn = host && host.querySelector('.rel-src-btn');
+    if (pop) pop.hidden = true;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  });
+}
+function _toggleRelSrcPop(e) {
+  if (e) e.stopPropagation();
+  _relSrcPopOpen = !_relSrcPopOpen;
+  const host = document.getElementById('rel-src-toggles');
+  const pop = host && host.querySelector('.rel-src-pop');
+  const btn = host && host.querySelector('.rel-src-btn');
+  if (pop) pop.hidden = !_relSrcPopOpen;
+  if (btn) btn.setAttribute('aria-expanded', String(_relSrcPopOpen));
+}
 function _renderRelSrcToggles() {
   const host = _relSrcHost();
   if (!host) return;
+  _relSrcBindOutside();
   host.setAttribute('aria-label', t('rl.src_panel'));
   const counts = {};
   for (const r of (_relCache.data || [])) { const s = _relSrcOf(r); counts[s] = (counts[s] || 0) + 1; }
-  host.innerHTML = _REL_SRCS.map(src => {
+  // Гость не подключает источники владельца (BBC/SC/Apple/Spotify — его API закрыты,
+  // а «+» писал бы конфиг владельца): ему только то, что уже сканируется.
+  const _g = (typeof _isGuest === 'function' && _isGuest());
+  const list = _REL_SRCS.filter(src => !_g || _relSrcScanned(src));
+  const activeCount = list.filter(src => _relSrcScanned(src) && !_relSrcOff.has(src)).length;
+  const totalCount = list.length;
+  const btnLabel = (t('rl.sources_btn') !== 'rl.sources_btn')
+    ? t('rl.sources_btn').replace('{on}', activeCount).replace('{total}', totalCount)
+    : `Sources (${activeCount}/${totalCount})`;
+  const rows = list.map(src => {
     const clr = _REL_SRC_CLR[src];
     const scanned = _relSrcScanned(src);
     const on = scanned && !_relSrcOff.has(src);
     const n  = counts[src] || 0;
     const title = !scanned ? t('rl.src_enable_title')
                 : (on ? t('rl.src_hide_title') : t('rl.src_show_title'));
-    const style = on
-      ? `border:1px solid ${clr};background:${clr}22;color:${clr}`
-      : `border:1px ${scanned ? 'solid' : 'dashed'} var(--border);background:transparent;color:var(--muted)`;
-    return `<button type="button" aria-pressed="${on}" onclick="toggleRelSrc('${src}')" title="${esc(title)}"
-      style="${style};display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:16px;font-size:11.5px;font-weight:700;cursor:pointer;font-family:var(--font);white-space:nowrap">
-      <span style="width:8px;height:8px;border-radius:50%;background:${on ? clr : 'transparent'};border:1.5px solid ${on ? clr : 'var(--muted2)'}"></span>${esc(_relSrcLabel(src))}${scanned ? (n ? `<span style="font-family:var(--mono);font-weight:600;opacity:.8">${n}</span>` : '') : '<span style="opacity:.8">+</span>'}</button>`;
+    return `<label class="rel-src-opt${on ? ' is-on' : ''}${!scanned ? ' is-unscanned' : ''}" title="${esc(title)}" style="--src-clr:${clr}">
+      <input type="checkbox" ${on ? 'checked' : ''} onchange="toggleRelSrc('${src}')">
+      <span class="rel-src-dot"></span>
+      <span class="rel-src-name">${esc(_relSrcLabel(src))}</span>
+      <span class="rel-src-cnt">${scanned ? (n ? n : '0') : '+'}</span>
+    </label>`;
   }).join('');
+  host.innerHTML = `<div class="rel-src-dd">
+    <button type="button" class="rel-src-btn" aria-expanded="${_relSrcPopOpen}" aria-haspopup="true" onclick="_toggleRelSrcPop(event)">
+      <span class="rel-src-btn-ico">⊞</span>
+      <span>${esc(btnLabel)}</span>
+      <span class="rel-src-caret">▾</span>
+    </button>
+    <div class="rel-src-pop"${_relSrcPopOpen ? '' : ' hidden'} onclick="event.stopPropagation()">${rows}</div>
+  </div>`;
 }
 // Результат фонового скана ОДНОГО сервиса (WS `releases_scan_done`, поллинг)
 // раньше целиком заменял ленту — и после каждого скана Spotify из общей ленты
@@ -892,6 +934,7 @@ function _relShowMore() {
 }
 
 function _relActiveSvcs() {
+  if (typeof _isGuest === 'function' && _isGuest()) return ['qobuz', 'tidal', 'deezer'];
   const c   = S.config || {};
   const cfg = (c['releases-services'] || 'spotify').split(',').map(s=>s.trim()).filter(Boolean);
   const hasQobuz = !!(c['qobuz-auth-token'] || '').trim();
@@ -976,8 +1019,8 @@ function _syncReleasesSettingsTab() {
   const spSt = document.getElementById('rel-cfg-spotify-status');
   if(qSt)  qSt.textContent  = hasQobuz ? '✓ '+t('rl.has_token') : '⚠ '+t('rl.no_token');
   if(tSt)  tSt.textContent  = !hasTidal ? '⚠ '+t('rl.no_token') : (tidalExp ? '⚠ '+t('rl.token_expired') : '✓ '+t('rl.has_token'));
-  // Deezer — читает новинки по ARL. Был доступен в бэкенде и радаре, но строки
-  // в настройках не было → включить было нельзя.
+  // Deezer — читает новинки по ARL (той же сессией, что качает). Был доступен в
+  // бэкенде и радаре, но строки в настройках не было → включить было нельзя.
   const dSt = document.getElementById('rel-cfg-deezer-status');
   const hasDeezer = !!(c['deezer-arl'] || '').trim();
   if(dSt)  dSt.textContent  = hasDeezer ? '✓ '+t('rl.has_token') : '⚠ '+t('rl.no_token');
@@ -1504,12 +1547,14 @@ function _radarSyncIdx() {
 }
 
 async function _radarLoadReleases(force = false) {
+  // Чей это радар, решает режим сессии; до ответа /api/session-info он неизвестен.
+  for (let i = 0; i < 50 && !(S && S.sessionKnown); i++) await new Promise(r => setTimeout(r, 100));
   _relRestorePrefs();
   _renderRelActiveSvcs();
   _relMaybeShowXsvc();
   // Чип «Скрытые» без числа — это догадка, а не отчёт: список добирается молча
   // и в фоне, вместе с ним появляется счётчик.
-  if (typeof nmaLoadHidden === 'function') {
+  if (typeof nmaLoadHidden === 'function' && !(typeof _isGuest === 'function' && _isGuest())) {   // «Скрытые» — склад владельца
     nmaLoadHidden(force).then(() => { if (typeof renderRelChips === 'function') renderRelChips(); });
   }
 
@@ -1540,7 +1585,7 @@ async function _radarLoadReleases(force = false) {
   for (const svc of ['qobuz','tidal','deezer','bbc','soundcloud','apple'])
     if (active.includes(svc))
       reqs.push([svc, `/api/releases/${svc}?days=${days}${force?'&force=1':''}`]);
-  if (S.config?.['show-radar-labels'] === true)
+  if (S.config?.['show-radar-labels'] === true && !(typeof _isGuest === 'function' && _isGuest()))
     reqs.push(['labels', `/api/releases/labels?days=${days}${force?'&force=1':''}`]);
 
   if (!reqs.length) {
@@ -1598,7 +1643,8 @@ async function _radarLoadReleases(force = false) {
     // «идём по источникам» и «загружаю» оставались висеть над готовой лентой.
     _fetchSrc(url).then(d => {
       if (_radarScan !== scan) return;
-      _radarMerge(name, d?.releases, (!d?.ok && (d?.error || d?.error_key)) || '');
+      const _e = !d?.ok ? (d?.error_key ? t(d.error_key, d.error_args || {}) : (d?.error || '')) : '';
+      _radarMerge(name, d?.releases, _e || '');
     }).catch(e => { if (_radarScan === scan) _radarMerge(name, [], String(e && e.message || e)); });
   });
 
@@ -1767,11 +1813,56 @@ async function smartDownloadRelease(btn, url, title, artist) {
 // Play a release card (preview the first track). Expands the album/playlist via
 // the engine and queues all tracks for sequential playback through the preview
 // player. Works for any service whose engine exposes get_album.
+async function _expandReleaseTracks(service, url, title, artist, cover) {
+  const r = await fetch(`/api/release/expand?service=${encodeURIComponent(service)}`
+    + `&url=${encodeURIComponent(url)}`
+    + `&title=${encodeURIComponent(title || '')}&artist=${encodeURIComponent(artist || '')}`);
+  if (!r.ok) {
+    let msg = '';
+    try {
+      const j = await r.json();
+      const dt = j && j.detail;
+      msg = (typeof errText === 'function') ? errText(dt) : (dt && dt.msg) || (typeof dt === 'string' ? dt : '');
+    } catch (_) {}
+    toast(t('t.error_c') + (msg || r.status), 'var(--red)');
+    return null;
+  }
+  const d = await r.json();
+  if (!d.ok || !d.tracks?.length) {
+    toast(t('sc.no_tracks'), 'var(--red)');
+    return null;
+  }
+  let tracks = d.tracks;
+  if (service === 'spotify' || service === 'apple') {
+    const total = tracks.length;
+    tracks = tracks.filter(tr => tr.playable_service && tr.playable_id != null);
+    if (!tracks.length) {
+      const tried = (d._tried_services || []).join(', ');
+      toast(ti('rl.no_preview_match', {services: tried || 'Deezer'}), 'var(--orange)', '', 5000);
+      return null;
+    }
+    if (tracks.length < total) {
+      toast(ti('rl.preview_partial', {n: tracks.length, total}), 'var(--muted)', '', 3000);
+    }
+  }
+  return tracks.map(tr => ({
+    service:        service,
+    id:             String(tr.id),
+    _streamService: tr.playable_service || service,
+    _streamId:      tr.playable_id != null ? String(tr.playable_id) : String(tr.id),
+    title:          tr.title,
+    artist:         tr.artist || artist,
+    albumArtist:    artist || '',
+    cover:          tr.artwork || cover || '',
+    permalink:      tr.url || url,
+    full:           true,
+    duration:       Number(tr.duration || tr.length || 0) || 0,
+    label:          `${service[0].toUpperCase()+service.slice(1)} · ${title}`,
+    posKey:         `${service}:${tr.id}`,
+  }));
+}
+
 async function playRelease(service, url, title, artist, cover) {
-  // BBC — не «релиз из треков», а одна многочасовая передача: играется по своему
-  // пути (HLS-поток по pid), и трек-лист у неё появляется отдельно, из описания.
-  // Общий разворот релиза её не знает и честно отвечал «Unsupported service: bbc»
-  // — с точки зрения владельца это выглядело как «BBC не играет» (01.08.2026).
   if (service === 'bbc') {
     const pid = (url.match(/programmes\/([a-z0-9]+)/i) || [])[1];
     if (!pid) { toast(t('b.no_stream_url'), 'var(--red)'); return; }
@@ -1781,85 +1872,38 @@ async function playRelease(service, url, title, artist, cover) {
   }
   toast('⏳ ' + title, 'var(--muted)', '', 1800);
   try {
-    // title/artist — не для показа, а чтобы бэкенд мог найти тот же релиз в
-    // Deezer, когда Spotify под лимитом запросов. Без них запасной путь
-    // искать нечем, и ▶ просто отказывает.
-    const r = await fetch(`/api/release/expand?service=${encodeURIComponent(service)}`
-      + `&url=${encodeURIComponent(url)}`
-      + `&title=${encodeURIComponent(title || '')}&artist=${encodeURIComponent(artist || '')}`);
-    if (!r.ok) {
-      // Сервер отдаёт detail по i18n-контракту: объект {key, params, msg}.
-      // Раньше сюда шёл сырой текст ответа — и человек видел JSON-дамп
-      // `{"detail":{"key":"err.sp_rl_hr",…}}` вместо внятной причины (баг 23.09).
-      let msg = '';
-      try {
-        const j = await r.json();
-        const dt = j && j.detail;
-        msg = (typeof errText === 'function') ? errText(dt) : (dt && dt.msg) || (typeof dt === 'string' ? dt : '');
-      } catch (_) {}
-      toast(t('t.error_c') + (msg || r.status), 'var(--red)');
-      return;
-    }
-    const d = await r.json();
-    if (!d.ok || !d.tracks?.length) {
-      toast(t('sc.no_tracks'), 'var(--red)');
-      return;
-    }
-    let tracks = d.tracks;
-    // Spotify has no /api/stream proxy of its own (streaming its audio through
-    // our backend would risk the account's token) — the backend already
-    // resolved each track by ISRC to a Deezer/Qobuz copy that CAN actually be
-    // streamed. Drop tracks without a match; the player still shows "Spotify",
-    // never the real source, per the whole point of this workaround.
-    // ТОЛЬКО Spotify. Apple сюда добавлять НЕЛЬЗЯ, пока его движок не отдаёт
-    // штрихкод релиза: подбор копии без UPC не находит ничего, фильтр вычищает
-    // все треки, и Apple-карточка перестаёт играть ВООБЩЕ — вместо превью
-    // получается тишина. Поймано проверкой сразу после правки (02.08.2026):
-    // «треков 4, с играбельной копией 0, UPC альбома: None».
-    if (service === 'spotify' || service === 'apple') {
-      // Apple теперь ОТДАЁТ штрихбар (get_album → amp-api UPC), поэтому copy-
-      // резолвер находит Deezer-копию и фильтр не вычищает всё в тишину. Если
-      // копии нет (Apple-эксклюзив) — треков 0 → честное сообщение ниже, как у
-      // Spotify, а не безмолвный обрыв.
-      const total = tracks.length;
-      tracks = tracks.filter(tr => tr.playable_service && tr.playable_id != null);
-      if (!tracks.length) {
-        // Not a fetch failure — the release itself just isn't on any tried
-        // service under this UPC (small/regional label, Spotify-exclusive, etc).
-        // Say so, listing only the services that were actually tried.
-        const tried = (d._tried_services || []).join(', ');
-        toast(ti('rl.no_preview_match', {services: tried || 'Deezer'}), 'var(--orange)', '', 5000);
-        return;
-      }
-      if (tracks.length < total) {
-        toast(ti('rl.preview_partial', {n: tracks.length, total}), 'var(--muted)', '', 3000);
-      }
-    }
+    const items = await _expandReleaseTracks(service, url, title, artist, cover);
+    if (!items) return;
     _setupAudioEvents();
-    Preview.queue = tracks.map(tr => ({
-      service:        service,
-      id:             String(tr.id),
-      _streamService: tr.playable_service || service,
-      _streamId:      tr.playable_id != null ? String(tr.playable_id) : String(tr.id),
-      title:     tr.title,
-      artist:    tr.artist || artist,
-      // Автор АЛЬБОМА (аргумент playRelease) — для заголовка группы в трек-листе.
-      // Артист трека у компиляции ≠ автор сборника (David Duriez ≠ Mount Kimbie).
-      albumArtist: artist || '',
-      cover:     tr.artwork || cover || '',
-      permalink: tr.url || url,
-      full:      true,
-      // Длительность из ответа /api/release/expand — иначе в трек-листе время
-      // было только у играющего трека, у остальных «—» (бэкенд его отдаёт).
-      duration:  Number(tr.duration || tr.length || 0) || 0,
-      label:     `${service[0].toUpperCase()+service.slice(1)} · ${title}`,
-      posKey:    `${service}:${tr.id}`,
-    }));
+    Preview.queue = items;
     Preview.idx = 0;
-    toast(`▶ ${title}: ${tracks.length} ${t('p.trk_abbr')}`, 'var(--green)', '', 2500);
+    toast(`▶ ${title}: ${items.length} ${t('p.trk_abbr')}`, 'var(--green)', '', 2500);
     await _playPreviewAt(0);
   } catch (e) {
     console.error('[playRelease]', e);
+    toast(t('t.error_c') + e.message, 'var(--red)');
+  }
+}
+
+async function queueRelease(service, url, title, artist, cover) {
+  if (service === 'bbc') {
+    return playRelease(service, url, title, artist, cover);
+  }
+  try {
+    toast(t('t.loading_tracks'), 'var(--muted)', '', 1800);
+    const items = await _expandReleaseTracks(service, url, title, artist, cover);
+    if (!items) return;
+    _setupAudioEvents();
+    const wasEmpty = !Preview.queue || !Preview.queue.length;
+    Preview.queue = (Preview.queue || []).concat(items);
+    if (typeof renderQueue === 'function') renderQueue();
+    toast(`+♫ ${title}: ${items.length} ${t('p.trk_abbr')}`, 'var(--green)', '', 2500);
+    if (wasEmpty) {
+      Preview.idx = 0;
+      await _playPreviewAt(0);
+    }
+  } catch (e) {
+    console.error('[queueRelease]', e);
     toast(t('t.error_c') + e.message, 'var(--red)');
   }
 }

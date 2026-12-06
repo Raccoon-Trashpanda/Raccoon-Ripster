@@ -9,16 +9,16 @@
   --base-border:var(--border);
   background:var(--surface);
   border:1px solid var(--base-border);
-  border-radius:10px;
+  border-radius:14px;
   overflow:hidden;
-  transition:border-color .15s,box-shadow .22s ease;
+  transition:border-color .15s,box-shadow .22s ease,transform .18s cubic-bezier(.2,1.2,.4,1);
   content-visibility:auto;
   contain-intrinsic-size:auto 272px;
   display:flex;flex-direction:column;height:100%;
   box-sizing:border-box;
 }
 .rel-card-mix{contain-intrinsic-size:auto 262px}
-.rel-card:hover{border-color:var(--svc-clr)}
+.rel-card:hover{border-color:var(--svc-clr);transform:translateY(-2px);box-shadow:0 10px 26px rgba(0,0,0,.28)}
 
 /* «Новое» — зелёное свечение. */
 .rel-card-new{box-shadow:0 0 0 1px rgba(62,207,170,.22),0 4px 18px rgba(62,207,170,.14)}
@@ -169,10 +169,16 @@
 .rel-sub .rel-label + .rel-meta::before{content:'\00B7';margin-right:6px;opacity:.6}
 .rel-sub .rel-meta{margin-top:0;flex:none;white-space:nowrap}
 .rel-cta{display:flex;gap:6px;margin-top:8px;align-items:stretch}
-.rel-cta .rel-dl-btn{margin-top:0;flex:1 1 auto;min-width:0;padding:6px 8px;font-size:11px}
+.rel-cta .rel-dl-btn{
+  margin-top:0;flex:1 1 auto;min-width:0;min-height:32px;padding:6px 10px;font-size:11px;
+  border-radius:9px;background:rgba(192,132,160,.16);border-color:rgba(192,132,160,.28);
+  transition:background .14s,border-color .14s,transform .12s;
+}
+.rel-cta .rel-dl-btn:hover{background:rgba(192,132,160,.26);border-color:rgba(192,132,160,.45)}
+.rel-cta .rel-dl-btn:active{transform:scale(.96)}
 .rel-more-btn{
-  flex:none;width:30px;padding:0;display:flex;align-items:center;justify-content:center;
-  background:transparent;border:1px solid var(--border);border-radius:7px;
+  flex:none;width:32px;min-height:32px;padding:0;display:flex;align-items:center;justify-content:center;
+  background:transparent;border:1px solid var(--border);border-radius:9px;
   color:var(--muted);cursor:pointer;transition:color .12s,border-color .12s,background .12s;
 }
 .rel-more-btn svg{width:16px;height:16px;fill:currentColor;display:block}
@@ -184,14 +190,15 @@
 }
 
 /* Меню лежит внутри карточки; открытая карточка снимает обрезку и встаёт поверх соседей. */
-.rel-card.rel-menu-open{overflow:visible;content-visibility:visible;contain:none;position:relative;z-index:40}
+.rel-card.rel-menu-open,.rel-card.rel-menu-open:hover{overflow:visible!important;content-visibility:visible!important;contain:none!important;transform:none!important;position:relative!important;z-index:60!important}
 .rel-card.rel-menu-open .rel-cover-wrap{border-radius:9px 9px 0 0;overflow:hidden}
 .rel-body{position:relative}
 .rel-menu{
-  position:absolute;z-index:41;left:6px;top:calc(100% - 4px);width:236px;max-width:calc(100vw - 24px);
-  padding:5px;border-radius:12px;background:var(--surface2);border:1px solid var(--border2,var(--border));
-  box-shadow:0 14px 40px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);
-  display:flex;flex-direction:column;gap:1px;
+  position:absolute;z-index:99999!important;pointer-events:auto!important;left:6px;top:calc(100% - 4px);width:236px;max-width:calc(100vw - 24px);
+  padding:6px;border-radius:14px;background:rgba(24,24,32,.96);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  border:1px solid var(--border2,rgba(255,255,255,.14));
+  box-shadow:0 16px 44px rgba(0,0,0,.62),0 2px 8px rgba(0,0,0,.4);
+  display:flex;flex-direction:column;gap:2px;
   transform-origin:14px 0;animation:rel-menu-in .16s cubic-bezier(.2,1.1,.4,1);
 }
 .rel-menu[hidden]{display:none}
@@ -341,3 +348,457 @@ html[data-skin="oled"] .rel-more-btn{
   button.rel-ctl--icon{width:34px}
   .rel-m-row{min-height:38px}
 }
+
+/* ── Источники радара: компактный выпадающий список с чекбоксами ─────────── */
+.rel-src-dd{position:relative;display:inline-flex;align-items:center}
+.rel-src-btn{
+  display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px;
+  border-radius:11px;cursor:pointer;font-family:var(--font);font-size:12px;font-weight:700;
+  color:var(--text);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);
+  backdrop-filter:blur(12px);transition:background .14s,border-color .14s;white-space:nowrap;
+}
+.rel-src-btn:hover,.rel-src-btn[aria-expanded="true"]{
+  background:rgba(255,255,255,.11);border-color:rgba(255,255,255,.24);
+}
+.rel-src-btn-ico{opacity:.8;font-size:13px;line-height:1}
+.rel-src-caret{opacity:.65;font-size:11px;margin-left:1px}
+.rel-src-pop{
+  position:absolute;top:calc(100% + 6px);left:0;z-index:260;min-width:215px;padding:6px;
+  border-radius:14px;background:rgba(22,22,28,.92);border:1px solid rgba(255,255,255,.14);
+  box-shadow:0 14px 36px rgba(0,0,0,.55);backdrop-filter:blur(18px) saturate(160%);
+  display:flex;flex-direction:column;gap:2px;
+}
+.rel-src-pop[hidden]{display:none}
+.rel-src-opt{
+  display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:9px;
+  cursor:pointer;font-size:12px;font-weight:600;color:var(--muted);transition:background .12s,color .12s;
+  user-select:none;
+}
+.rel-src-opt:hover{background:rgba(255,255,255,.07);color:var(--text)}
+.rel-src-opt.is-on{color:var(--text)}
+.rel-src-opt input[type="checkbox"]{
+  width:15px;height:15px;margin:0;accent-color:var(--src-clr,var(--red));cursor:pointer;flex:none;
+}
+.rel-src-dot{
+  width:7px;height:7px;border-radius:50%;background:var(--src-clr,var(--muted2));flex:none;
+  opacity:.4;
+}
+.rel-src-opt.is-on .rel-src-dot{opacity:1;box-shadow:0 0 8px var(--src-clr,var(--red))}
+.rel-src-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rel-src-cnt{font-family:var(--mono);font-size:11px;color:var(--muted2);flex:none}
+
+/* ── Компактные кнопки действий в строке ─────────────────────────────────── */
+.rel-dl-ico{display:none}
+.rel-act-ico{
+  display:none;flex:none;width:32px;height:32px;padding:0;border-radius:10px;
+  border:1px solid rgba(255,255,255,.11);background:rgba(255,255,255,.05);
+  color:var(--text);cursor:pointer;font-size:12px;font-weight:700;line-height:1;
+  align-items:center;justify-content:center;transition:background .12s,border-color .12s,transform .1s;
+}
+.rel-act-ico:hover{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.24)}
+.rel-act-ico:active{transform:scale(.94)}
+.rel-act-play{color:#fff}
+
+/* ── Релиз-радар: горизонтальные Liquid Glass плитки ─────────────────────── */
+#releases-grid .card-grid{display:flex;flex-direction:column;gap:7px}
+#releases-grid .rel-card{
+  display:flex;flex-direction:row;align-items:center;gap:12px;
+  height:auto !important;content-visibility:visible !important;contain:layout style !important;
+  padding:8px 12px;border-radius:14px;
+  background:rgba(26,26,33,.72);
+  border:1px solid var(--base-border,rgba(255,255,255,.09));
+  border-left:3px solid var(--svc-clr,rgba(255,255,255,.2));
+  transition:background .14s,border-color .14s,transform .12s;
+}
+#releases-grid .rel-card:hover{
+  background:rgba(34,34,43,.78);
+  border-color:rgba(255,255,255,.18);
+  border-left-color:var(--svc-clr,rgba(255,255,255,.35));
+}
+#releases-grid .rel-card.rel-card-new{
+  background:rgba(22,42,38,.55);
+  border-color:rgba(62,207,170,.35);
+  border-left-color:var(--green);
+}
+#releases-grid .rel-cover-wrap{
+  width:52px;height:52px;flex:none;border-radius:9px;overflow:hidden;
+  position:relative;aspect-ratio:1;background:var(--surface2);
+}
+#releases-grid .rel-cover{width:100%;height:100%;object-fit:cover;display:block}
+#releases-grid .rel-cover-fallback{
+  width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:18px;color:var(--muted);
+}
+#releases-grid .rel-play{display:none}
+#releases-grid .rel-badge-corner--tl,
+#releases-grid .rel-badge-corner--tr,
+#releases-grid .rel-badge-corner--br{display:none}
+#releases-grid .rel-badge-corner--bl{bottom:2px;left:2px}
+#releases-grid .rel-badge--new{font-size:7px;padding:1px 4px}
+#releases-grid .rel-body{
+  flex:1 1 auto;min-width:0;padding:0;margin-top:0;
+  display:grid;grid-template-columns:minmax(0,1fr) auto;
+  grid-template-areas:"title cta" "artist cta" "sub cta";
+  align-items:center;column-gap:12px;row-gap:1px;
+}
+#releases-grid .rel-title{grid-area:title;font-size:13px;font-weight:700;line-height:1.25}
+#releases-grid .rel-artist{grid-area:artist;font-size:11.5px;color:var(--muted);line-height:1.25}
+#releases-grid .rel-featured{display:none}
+#releases-grid .rel-sub{grid-area:sub;margin-top:1px;font-size:10.5px}
+#releases-grid .rel-reason{grid-column:1;font-size:10px;margin-top:2px}
+#releases-grid .rel-cta{
+  grid-area:cta;margin-top:0;display:flex;align-items:center;gap:6px;flex:none;
+}
+#releases-grid .rel-act-ico{display:inline-flex}
+#releases-grid .rel-dl-btn{
+  flex:none;width:auto;min-width:0;height:32px;min-height:32px;margin-top:0;
+  padding:0 11px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  font-size:11px;
+}
+#releases-grid .rel-dl-ico{display:none;font-size:12px;line-height:1}
+#releases-grid .rel-more-btn{width:32px;height:32px;min-height:32px;border-radius:10px}
+
+@media (max-width:699px){
+  #releases-grid .rel-card{padding:7px 9px;gap:9px;border-radius:12px}
+  #releases-grid .rel-cover-wrap{width:44px;height:44px;border-radius:8px}
+  #releases-grid .rel-body{column-gap:8px}
+  #releases-grid .rel-title{font-size:12.5px}
+  #releases-grid .rel-artist{font-size:11px}
+  #releases-grid .rel-cta{gap:4px}
+  #releases-grid .rel-act-ico,
+  #releases-grid .rel-more-btn,
+  #releases-grid .rel-cta .rel-dl-btn{
+    width:30px;height:30px;min-height:30px;padding:0;border-radius:9px;
+  }
+  #releases-grid .rel-dl-ico{display:inline}
+  #releases-grid .rel-dl-lbl{display:none}
+}
+
+/* ── Вкладка «Поиск»: панель и горизонтальные плитки в стиле Радара ───────── */
+.srch-shell{padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.srch-row{display:flex;gap:8px;align-items:stretch}
+.srch-input{
+  flex:1 1 auto;min-width:0;height:38px;padding:0 14px;
+  background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);
+  border-radius:12px;font-size:13px;color:var(--text);outline:none;font-family:var(--font);
+  transition:border-color .14s,background .14s;
+}
+.srch-input:focus{border-color:rgba(192,132,160,.55);background:rgba(255,255,255,.08)}
+.srch-go{
+  flex:none;height:38px;padding:0 18px;border-radius:12px;border:none;
+  background:var(--red);color:#fff;font-size:13px;font-weight:700;cursor:pointer;font-family:var(--font);
+  transition:filter .14s,transform .1s;
+}
+.srch-go:hover{filter:brightness(1.08)}
+.srch-go:active{transform:scale(.97)}
+.srch-controls{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+.srch-ctl{
+  height:32px;padding:0 10px;background:rgba(255,255,255,.05);
+  border:1px solid rgba(255,255,255,.12);border-radius:10px;
+  font-size:12px;color:var(--text);cursor:pointer;outline:none;font-family:var(--font);
+}
+.srch-pill{
+  height:32px;padding:0 12px;border-radius:999px;font-size:11.5px;font-weight:600;
+  background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);
+  color:var(--muted);cursor:pointer;font-family:var(--font);white-space:nowrap;
+  transition:background .12s,color .12s,border-color .12s;
+}
+.srch-pill:hover{background:rgba(255,255,255,.1);color:var(--text);border-color:rgba(255,255,255,.22)}
+.srch-pill--sp{color:#1db954;border-color:rgba(29,185,84,.32)}
+.srch-pill--sp:hover{background:rgba(29,185,84,.12);color:#2ee26c}
+.srch-hint{font-size:11px;color:var(--muted)}
+.srch-batch{display:flex;flex-direction:column;gap:8px}
+.srch-textarea{
+  width:100%;padding:10px 12px;background:rgba(255,255,255,.04);
+  border:1px solid rgba(255,255,255,.12);border-radius:12px;font-size:11.5px;
+  font-family:var(--mono);color:var(--text);resize:vertical;outline:none;box-sizing:border-box;
+}
+.srch-batch-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.srch-batch-go{
+  height:32px;padding:0 14px;border-radius:10px;border:none;
+  background:var(--green);color:#06281f;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--font);
+}
+.srch-status{font-size:13px;color:var(--muted);padding:26px 0;text-align:center}
+.srch-sort-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.srch-sort-lbl{font-size:11px;color:var(--muted);flex-shrink:0}
+.srch-sort-btn{
+  padding:4px 11px;border-radius:999px;font-size:11px;font-weight:600;cursor:pointer;
+  font-family:var(--font);border:1px solid rgba(255,255,255,.12);
+  background:rgba(255,255,255,.04);color:var(--muted);transition:all .12s;
+}
+.srch-sort-btn.active{background:rgba(192,132,160,.2);border-color:rgba(192,132,160,.45);color:var(--text)}
+.srch-count{margin-left:auto;font-size:11px;color:var(--muted2);font-family:var(--mono)}
+
+/* Горизонтальные плитки результатов поиска (единый стиль с Радаром) */
+#search-results.card-grid{display:flex;flex-direction:column;gap:7px}
+#search-results .sr-card{
+  display:flex !important;flex-direction:row !important;align-items:center !important;gap:12px !important;
+  height:auto !important;content-visibility:visible !important;contain:layout style !important;
+  padding:8px 12px !important;border-radius:14px !important;
+  background:rgba(26,26,33,.72) !important;border:1px solid rgba(255,255,255,.09) !important;
+  overflow:visible !important;
+}
+#search-results .sr-card:hover{
+  background:rgba(34,34,43,.84) !important;border-color:rgba(255,255,255,.18) !important;
+}
+#search-results .sr-card > div:first-child,
+#search-results .sr-card > img{
+  width:52px !important;height:52px !important;flex:none !important;border-radius:9px !important;overflow:hidden !important;
+}
+#search-results .sr-card > div:first-child img{width:100% !important;height:100% !important;object-fit:cover !important;aspect-ratio:1 !important}
+#search-results .sr-card > div:first-child > div{display:none !important}
+#search-results .sr-card .rel-body{
+  flex:1 1 auto !important;min-width:0 !important;padding:0 !important;margin:0 !important;
+  display:grid !important;grid-template-columns:minmax(0,1fr) auto !important;
+  align-items:center !important;column-gap:10px !important;row-gap:1px !important;
+}
+#search-results .sr-card .rel-body > div:not(.rel-menu){grid-column:1;min-width:0}
+#search-results .sr-card .rel-body > div:has(button):not(.rel-menu){
+  grid-column:2;grid-row:1 / span 4;align-self:center;margin:0 !important;
+}
+#search-results .sr-card .rel-menu{z-index:99999}
+
+/* ── Вкладка «Общие» в Настройках: чистые карточки и сетка тем ────────────── */
+#stab-global.active{display:flex;flex-direction:column;gap:12px}
+#stab-global .block{
+  background:rgba(26,26,33,.64);border:1px solid rgba(255,255,255,.09);
+  border-radius:16px;padding:16px;
+}
+#stab-global .block-title{
+  font-size:13.5px;font-weight:800;letter-spacing:-.01em;margin-bottom:12px;
+  padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,.07);
+}
+#stab-global .theme-card{
+  border-radius:12px !important;border:1.5px solid rgba(255,255,255,.08) !important;
+  box-shadow:0 4px 14px rgba(0,0,0,.22);
+}
+#stab-global .theme-card:hover{transform:translateY(-1px);border-color:rgba(255,255,255,.24) !important}
+#stab-global .toggle-row{padding:8px 0;border-bottom:1px solid rgba(255,255,255,.05)}
+#stab-global .toggle-row:last-child{border-bottom:none}
+#stab-global input:not([type="checkbox"]):not([type="range"]),
+#stab-global select,
+#stab-global textarea{
+  background:rgba(255,255,255,.05) !important;border:1px solid rgba(255,255,255,.12) !important;
+  border-radius:10px !important;
+}
+
+@media (max-width:699px){
+  .srch-shell{padding:10px 8px 14px}
+  #search-results .sr-card{padding:7px 9px !important;gap:9px !important;border-radius:12px !important}
+  #search-results .sr-card > div:first-child,
+  #search-results .sr-card > img{width:44px !important;height:44px !important;border-radius:8px !important}
+  #stab-global .block{padding:12px;border-radius:14px}
+}
+
+/* ── Полноэкранный плеер: лайк + опциональные стили Apple Minimal & Full-Bleed ─ */
+#fp-like-btn.is-liked svg{fill:var(--red);stroke:var(--red)}
+#fp-like-btn.is-liked{color:var(--red)}
+
+/* Общее для обоих минималистичных режимов: чистый транспорт + 3 кнопки снизу */
+#fullscreen-player[data-fp-style="apple"] .fp-top-label,
+#fullscreen-player[data-fp-style="fullbleed"] .fp-top-label{
+  opacity:0;pointer-events:none;
+}
+#fullscreen-player[data-fp-style="apple"] .fp-ctrl,
+#fullscreen-player[data-fp-style="apple"] .fp-play,
+#fullscreen-player[data-fp-style="fullbleed"] .fp-ctrl,
+#fullscreen-player[data-fp-style="fullbleed"] .fp-play{
+  background:transparent !important;border:none !important;box-shadow:none !important;
+  color:#fff !important;
+}
+#fullscreen-player[data-fp-style="apple"] .fp-play,
+#fullscreen-player[data-fp-style="fullbleed"] .fp-play{
+  font-size:38px !important;width:64px !important;height:64px !important;
+}
+#fullscreen-player[data-fp-style="apple"] .fp-ctrl:active,
+#fullscreen-player[data-fp-style="fullbleed"] .fp-ctrl:active{
+  transform:scale(.88);opacity:.72;
+}
+#fullscreen-player[data-fp-style="apple"] .fp-extra,
+#fullscreen-player[data-fp-style="fullbleed"] .fp-extra{
+  display:flex !important;justify-content:space-evenly !important;align-items:center !important;
+  width:100% !important;gap:12px !important;
+}
+#fullscreen-player[data-fp-style="apple"] #fp-queue-btn,
+#fullscreen-player[data-fp-style="apple"] #fp-radio-btn,
+#fullscreen-player[data-fp-style="apple"] #fp-sleep-btn,
+#fullscreen-player[data-fp-style="apple"] #fp-speed-btn,
+#fullscreen-player[data-fp-style="apple"] #fp-dl-btn,
+#fullscreen-player[data-fp-style="fullbleed"] #fp-queue-btn,
+#fullscreen-player[data-fp-style="fullbleed"] #fp-radio-btn,
+#fullscreen-player[data-fp-style="fullbleed"] #fp-sleep-btn,
+#fullscreen-player[data-fp-style="fullbleed"] #fp-speed-btn,
+#fullscreen-player[data-fp-style="fullbleed"] #fp-dl-btn{
+  display:none !important;
+}
+#fullscreen-player[data-fp-style="apple"] .fp-pill,
+#fullscreen-player[data-fp-style="fullbleed"] .fp-pill{
+  background:transparent !important;border:none !important;box-shadow:none !important;
+  min-width:56px;
+}
+
+/* Версия 1: Pure Apple Minimal */
+#fullscreen-player[data-fp-style="apple"] .fp-art{
+  border-radius:18px !important;
+  box-shadow:0 24px 60px rgba(0,0,0,.55) !important;
+}
+#fullscreen-player[data-fp-style="apple"] .fp-seek{
+  height:4px !important;
+}
+
+/* Версия 3: Full-Bleed Artwork Fade */
+#fullscreen-player[data-fp-style="fullbleed"] .fp-top{
+  position:relative;z-index:3;
+}
+#fullscreen-player[data-fp-style="fullbleed"] .fp-art-wrap{
+  margin-top:-56px !important;padding:0 !important;position:relative;left:50%;transform:translateX(-50%);
+  width:100vw !important;max-width:100vw !important;
+}
+#fullscreen-player[data-fp-style="fullbleed"] .fp-art{
+  width:100% !important;max-width:none !important;max-height:48vh !important;border-radius:0 !important;
+  box-shadow:none !important;
+  -webkit-mask-image:linear-gradient(to bottom,#000 58%,transparent 100%);
+  mask-image:linear-gradient(to bottom,#000 58%,transparent 100%);
+}
+
+/* ── Хаб Настроек (iOS / Glisse Liquid Glass стиль точь-в-точь как на рендере) ─ */
+.set-back-btn{
+  display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;
+  background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);
+  color:var(--text);font-size:13px;font-weight:700;cursor:pointer;font-family:var(--font);
+  transition:background .12s;
+}
+.set-back-btn:hover{background:rgba(255,255,255,.14)}
+.set-hub{display:flex;flex-direction:column;gap:8px;max-width:720px;margin:0 auto}
+.set-hub-label{
+  font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--muted);padding:10px 6px 2px;
+}
+.set-hub-card{
+  border-radius:18px;overflow:hidden;
+  background:linear-gradient(135deg,rgba(255,255,255,.08),rgba(255,255,255,.025));
+  border:1px solid rgba(255,255,255,.14);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 10px 28px rgba(0,0,0,.28);
+}
+.set-theme-row{
+  display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;
+  padding:14px 12px 10px;
+}
+.set-theme-dot{
+  display:flex;flex-direction:column;align-items:center;gap:6px;
+  background:transparent;border:none;padding:0;cursor:pointer;font-family:var(--font);
+}
+.set-theme-circ{
+  width:40px;height:40px;border-radius:50%;display:block;
+  border:2px solid rgba(255,255,255,.14);transition:transform .12s,box-shadow .14s,border-color .14s;
+}
+.set-theme-dot.is-on .set-theme-circ{
+  border-color:#fff;
+  box-shadow:0 0 0 2px rgba(255,255,255,.28),0 0 14px rgba(125,211,252,.45);
+  transform:scale(1.06);
+}
+.set-theme-nm{font-size:10.5px;font-weight:600;color:var(--muted);white-space:nowrap}
+.set-theme-dot.is-on .set-theme-nm{color:var(--text);font-weight:700}
+
+.set-skin-seg{
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;
+  margin:2px 12px 10px;padding:3px;border-radius:999px;
+  background:rgba(0,0,0,.32);border:1px solid rgba(255,255,255,.10);
+}
+.set-skin-seg button{
+  height:30px;padding:0 6px;border-radius:999px;border:1px solid transparent;
+  background:transparent;color:var(--muted);font-size:11.5px;font-weight:700;
+  cursor:pointer;font-family:var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  transition:all .14s;
+}
+.set-skin-seg button.is-on{
+  background:rgba(255,255,255,.16);color:#fff;
+  border-color:rgba(255,255,255,.30);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.32),0 2px 10px rgba(0,0,0,.25);
+}
+
+.set-hub-row{
+  width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:13px 16px;background:transparent;border:none;border-top:1px solid rgba(255,255,255,.07);
+  color:var(--text);font-size:14px;font-weight:600;cursor:pointer;font-family:var(--font);
+  text-align:left;transition:background .12s;
+}
+.set-hub-card > .set-hub-row:first-child{border-top:none}
+button.set-hub-row:hover{background:rgba(255,255,255,.05)}
+.set-hub-name{display:inline-flex;align-items:center;gap:10px;min-width:0}
+.set-hub-dot{width:9px;height:9px;border-radius:50%;flex:none;box-shadow:0 0 8px currentColor}
+.set-hub-val{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:500;color:var(--muted)}
+.set-hub-chev{font-size:17px;line-height:1;opacity:.65}
+.set-hub-inline-sel{
+  background:transparent;border:none;color:var(--muted);font-size:13px;font-weight:600;
+  font-family:var(--font);cursor:pointer;outline:none;text-align:right;
+}
+
+/* ── Единый стиль для ВСЕХ подпанелей Настроек (сервисы, файлы, плеер и т.д.) ─ */
+#view-settings .view-header{
+  position:sticky;top:0;z-index:25;
+  background:rgba(13,16,23,.88) !important;
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  border-bottom:1px solid rgba(255,255,255,.07);
+}
+.set-sub-title{
+  font-size:16px;font-weight:800;color:var(--text);letter-spacing:-.01em;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+#stab-global > .block:first-child{display:none !important}
+#view-settings .stab-panel:not(#stab-hub) .block{
+  border-radius:18px !important;
+  background:linear-gradient(135deg,rgba(255,255,255,.07),rgba(255,255,255,.02)) !important;
+  border:1px solid rgba(255,255,255,.12) !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 8px 24px rgba(0,0,0,.22) !important;
+  padding:16px !important;
+}
+#view-settings .stab-panel:not(#stab-hub) .block-title{
+  font-size:13.5px;font-weight:800;margin-bottom:12px;padding-bottom:8px;
+  border-bottom:1px solid rgba(255,255,255,.07);
+}
+#view-settings .stab-panel input:not([type="checkbox"]):not([type="range"]),
+#view-settings .stab-panel select,
+#view-settings .stab-panel textarea{
+  background:rgba(255,255,255,.05) !important;border:1px solid rgba(255,255,255,.14) !important;
+  border-radius:11px !important;min-height:36px;color:var(--text);
+}
+#view-settings .stab-panel .btn-sm,
+#view-settings .stab-panel .btn-ghost,
+#view-settings .stab-panel button[onclick^="testAuth"],
+#view-settings .stab-panel button[onclick^="saveServiceTab"],
+#view-settings .stab-panel button[onclick^="saveTokens"]{
+  border-radius:11px !important;min-height:34px;
+}
+#view-settings .stab-panel .toggle-row{
+  padding:9px 0;border-bottom:1px solid rgba(255,255,255,.06);
+}
+#view-settings .stab-panel .toggle-row:last-child{border-bottom:none}
+
+/* ── Переработка Орбов (.dlorb-vgrid): компактные горизонтальные плитки ───── */
+.dlorb-vgrid{
+  display:grid !important;grid-template-columns:repeat(auto-fill,minmax(175px,1fr)) !important;
+  gap:8px !important;
+}
+.dlorb-vcard{
+  display:grid !important;grid-template-columns:46px minmax(0,1fr) !important;
+  grid-template-rows:auto auto !important;column-gap:10px !important;row-gap:1px !important;
+  align-items:center !important;
+  padding:8px 12px !important;border-radius:14px !important;text-align:left !important;
+  background:rgba(255,255,255,.04) !important;border:1.5px solid rgba(255,255,255,.10) !important;
+  min-width:0 !important;flex:none !important;
+}
+.dlorb-vcard:hover{background:rgba(255,255,255,.08) !important;border-color:rgba(255,255,255,.22) !important}
+.dlorb-vcard.active{
+  background:rgba(192,132,160,.14) !important;border-color:var(--red) !important;
+}
+.dlorb-vstage{
+  grid-column:1;grid-row:1 / span 2;
+  width:46px !important;height:46px !important;flex:none !important;border-radius:50%;
+  overflow:hidden !important;position:relative;
+}
+.dlorb-vstage .dlorb{
+  left:50% !important;top:50% !important;margin-left:-28px !important;
+  transform:translate3d(0,-50%,0) scale(.62) !important;transform-origin:center center !important;
+}
+.dlorb-vname{grid-column:2;grid-row:1;align-self:end;font-size:12.5px !important;font-weight:700;margin-top:0 !important;line-height:1.2}
+.dlorb-vmode{grid-column:2;grid-row:2;align-self:start;font-size:10.5px !important;color:var(--muted);margin-top:0 !important}
