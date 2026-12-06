@@ -1190,13 +1190,27 @@ function toggleQualityMenu(event) {
 }
 async function setStreamQuality(q) {
   _closeQualityMenu();
+  if (!window.S) window.S = {};
+  if (!S.config) S.config = {};
+  S.config['player-stream-quality'] = q;
+  try { localStorage.setItem('ripster_stream_quality', q); } catch (_) {}
   try {
     if (typeof saveSetting === 'function') saveSetting('player-stream-quality', q);
-    else if (S.config) S.config['player-stream-quality'] = q;
   } catch (_) {}
   const item = _curPlayerItem();
-  _updateQualityPill(item);
-  if (!item) return;
+  if (item) item.quality = q;
+  try { _updateQualityPill(item); } catch (_) {}
+  try { _fpFmtSync(item); } catch (_) {}
+  if (!item) {
+    if (typeof toast === 'function') toast(t('p.quality_c') + q, 'var(--green)', 2000);
+    return;
+  }
+  const svc = (typeof _effSvc === 'function') ? _effSvc(item) : (item.service || '');
+  const id = (typeof _effId === 'function') ? _effId(item) : (item.id || '');
+  if (!svc || !id) {
+    if (typeof toast === 'function') toast(t('p.quality_c') + _qualityShortLabel(svc, q), 'var(--green)', 2200);
+    return;
+  }
   // Re-resolve the current track at the new quality, resuming from the current position.
   try {
     const audio = document.getElementById('pp-audio');
@@ -1213,7 +1227,8 @@ async function setStreamQuality(q) {
       audio.addEventListener('loadedmetadata', seekOnce);
       await _playPreviewAt(Preview.idx);
     }
-    if (typeof toast === 'function') toast(t('p.quality_c')+_qualityShortLabel(item.service, q), 'var(--green)', 2500);
+    try { _fpFmtSync(item); } catch (_) {}
+    if (typeof toast === 'function') toast(t('p.quality_c') + _qualityShortLabel(svc, q), 'var(--green)', 2500);
   } catch (e) {
     console.warn('[quality] switch failed:', e?.message);
     if (typeof toast === 'function') toast(t('p.q_fail'), 'var(--red)');
