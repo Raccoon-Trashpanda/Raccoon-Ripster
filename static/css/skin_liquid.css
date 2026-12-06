@@ -870,12 +870,45 @@ html[data-skin="liquid"] body.fp-open #preview-player.visible{
 html[data-skin="liquid"] .view.active{
   animation:lgViewInFast .16s cubic-bezier(.22,1,.36,1) backwards !important;
 }
-/* Compact vertical fit on mobile fullscreen player so bottom pills don't clip */
+/* Clean mobile fullscreen player fit (never break .fp-lyr lyrics mode) */
 @media (max-width:699px){
-  html[data-skin="liquid"] #fullscreen-player .fp-art-wrap{max-height:36dvh !important}
-  html[data-skin="liquid"] #fullscreen-player .fp-art{max-height:34dvh !important;max-width:34dvh !important}
-  html[data-skin="liquid"] #fullscreen-player .fp-seek-wrap{margin:6px auto 10px !important;padding:6px 0 !important}
-  html[data-skin="liquid"] #fullscreen-player .fp-controls{margin:2px 0 4px !important}
-  html[data-skin="liquid"] #fullscreen-player .fp-extra{padding:8px 12px calc(14px + env(safe-area-inset-bottom,0px)) !important;gap:8px !important}
-  html[data-skin="liquid"] #fullscreen-player .fp-pill{min-height:42px !important;min-width:68px !important;padding:6px 8px !important}
+  html[data-skin="liquid"] #fullscreen-player:not(.fp-lyr) .fp-art-wrap{
+    flex:1 1 auto !important;
+    min-height:140px !important;
+    max-height:none !important;
+    display:flex !important;
+    align-items:center !important;
+    justify-content:center !important;
+    padding:8px 0 !important;
+  }
+  html[data-skin="liquid"] #fullscreen-player:not(.fp-lyr) #fp-art{
+    width:min(70vw, 35dvh, 300px) !important;
+    height:min(70vw, 35dvh, 300px) !important;
+  }
+  html[data-skin="liquid"] #fullscreen-player .fp-seek-wrap{
+    width:100% !important;
+    max-width:420px !important;
+    padding:6px 24px !important;
+    margin-left:auto !important;
+    margin-right:auto !important;
+    box-sizing:border-box !important;
+  }
+  html[data-skin="liquid"] #fullscreen-player.fp-lyr .fp-seek-wrap{
+    margin-top:auto !important;
+  }
+  html[data-skin="liquid"] #fullscreen-player .fp-fmt-row{
+    margin:2px 0 6px !important;
+  }
+  html[data-skin="liquid"] #fullscreen-player .fp-controls{
+    margin:2px 0 6px !important;
+  }
+  html[data-skin="liquid"] #fullscreen-player .fp-extra{
+    padding:8px 16px calc(14px + env(safe-area-inset-bottom,0px)) !important;
+    gap:8px !important;
+  }
+  html[data-skin="liquid"] #fullscreen-player .fp-pill{
+    min-height:42px !important;
+    min-width:66px !important;
+    padding:6px 8px !important;
+  }
 }
