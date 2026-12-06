@@ -4648,8 +4648,7 @@ async function fpFmtInfo(ev) {
   if (!opts || !opts.length) {
     opts = [
       { v: 'hires', l: 'Hi-Res FLAC', s: '24-bit' },
-      { v: 'lossless', l: 'Lossless', s: '16-bit / ALAC' },
-      { v: 'high', l: 'AAC / OGG', s: '256–320 kbps' },
+      { v: 'lossless', l: 'FLAC / Lossless', s: '16-bit / ALAC' },
       { v: 'mp3', l: 'MP3', s: '320 kbps' }
     ];
   }
@@ -4677,7 +4676,7 @@ async function fpFmtInfo(ev) {
     if (hit) { facts.push(hit.l + ' · ' + hit.s); src = ti('fpx.src_requested', { svc: _fpSvcName(svc) }); }
     else src = t(svc === 'soundcloud' ? 'p.q_fixed_sc' : 'fpx.src_unknown');
   }
-  _fpSheet('fp-fmt-pop', ev?.currentTarget || document.getElementById('fp-fmt'), () => {
+  const pop = _fpSheet('fp-fmt-pop', ev?.currentTarget || document.getElementById('fp-fmt'), () => {
     let h = '<div class="fp-fmt-card">' +
       '<svg class="fp-fmt-ic" viewBox="0 0 48 24" aria-hidden="true"><path d="M2 12c3-8 6-8 9 0s6 8 9 0 6-8 9 0 6 8 9 0 6-8 8 0"/></svg>' +
       `<div class="fp-fmt-name">${esc(lab || t('fpx.fmt_title'))}</div>` +
@@ -4685,11 +4684,22 @@ async function fpFmtInfo(ev) {
       (src ? `<div class="fp-fmt-src">${esc(src)}</div>` : '') + '</div>';
     if (opts.length) {
       h += `<div class="fp-sheet-cap">${esc(t('p.stream_q'))}</div>` + opts.map(o =>
-        `<button type="button" class="fp-sheet-row${o.v === q ? ' on' : ''}" data-fn="setStreamQuality('${o.v}');_fpFmtSync()">` +
+        `<button type="button" class="fp-sheet-row${o.v === q ? ' on' : ''}" data-stream-q="${esc(o.v)}">` +
         `<span>${esc(o.l)}</span><span class="fp-sheet-v">${esc(o.s)}</span></button>`).join('');
     }
     return h;
   });
+  if (pop && !pop._qWired) {
+    pop._qWired = true;
+    pop.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-stream-q]');
+      if (!b) return;
+      e.stopPropagation();
+      const chosen = b.dataset.streamQ;
+      _fpSheetClose(pop);
+      setStreamQuality(chosen);
+    });
+  }
 }
 function _fpKhz(hz) { const k = Number(hz) / 1000; return (Math.round(k * 10) / 10).toLocaleString(S?.lang === 'en' ? 'en' : 'ru'); }
 function _fpSvcName(s) {
