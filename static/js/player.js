@@ -4629,7 +4629,15 @@ async function fpFmtInfo(ev) {
   const lab = (typeof _pqQuality === 'function') ? _pqQuality(item) : '';
   const svc = item.service || item._streamService || '';
   const q = S.config?.['player-stream-quality'] || 'lossless';
-  const opts = (typeof _qualityOptionsFor === 'function') ? _qualityOptionsFor(svc) : [];
+  let opts = (typeof _qualityOptionsFor === 'function') ? _qualityOptionsFor(svc) : [];
+  if (!opts || !opts.length) {
+    opts = [
+      { v: 'hires', l: 'Hi-Res FLAC', s: '24-bit' },
+      { v: 'lossless', l: 'Lossless', s: '16-bit / ALAC' },
+      { v: 'high', l: 'AAC / OGG', s: '256–320 kbps' },
+      { v: 'mp3', l: 'MP3', s: '320 kbps' }
+    ];
+  }
   let facts = [], src = '';
   try {
     if (_NA && _NA.active) {
