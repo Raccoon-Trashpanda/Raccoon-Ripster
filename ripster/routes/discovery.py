@@ -636,7 +636,7 @@ async def lyrics_ladder(artist: str, track: str, album: str = "", duration: int 
     if words and track:
         try:
             from ripster import apple_lyrics
-            wl = await apple_lyrics.word_lyrics(track, artist, isrc, apple_id=apple_id)
+            wl = await apple_lyrics.word_lyrics(track, artist, isrc, apple_id=apple_id, duration=duration)
         except Exception:  # noqa: BLE001
             wl = None
         if wl and wl.get("lines"):
@@ -748,13 +748,22 @@ async def lyrics_ladder(artist: str, track: str, album: str = "", duration: int 
                              params={"track_name": t, "artist_name": a})
             if sr.status_code == 200:
                 arr = sr.json() or []
-                if arr:
-                    data = arr[0]
-                    return {
-                        "synced": data.get("syncedLyrics") or "",
-                        "plain":  data.get("plainLyrics")  or "",
-                        "source": "lrclib-search",
-                    }
+                from ripster.apple_lyrics import _song_matches
+                for data in arr:
+                    if not (data.get("syncedLyrics") or data.get("plainLyrics")):
+                        continue
+                    cand_dur_ms = int((data.get("duration") or 0) * 1000)
+                    if _song_matches(
+                        data.get("trackName") or "",
+                        data.get("artistName") or "",
+                        cand_dur_ms,
+                        track, artist, duration or 0,
+                    ):
+                        return {
+                            "synced": data.get("syncedLyrics") or "",
+                            "plain":  data.get("plainLyrics")  or "",
+                            "source": "lrclib-search",
+                        }
             return _best() or {"synced": "", "plain": "", "source": ""}
     except Exception as e:
         return _best() or {"synced": "", "plain": "", "source": "", "error": str(e)}
