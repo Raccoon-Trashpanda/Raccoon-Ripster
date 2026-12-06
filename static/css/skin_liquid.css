@@ -1001,3 +1001,32 @@ html[data-skin="liquid"] #preview-player .pp-of-menu.open{
   -webkit-backdrop-filter:blur(16px) !important;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 14px 36px rgba(0,0,0,.6) !important;
 }
+/* Search result cards: 4 uniform medium circular action buttons (play, +queue, download, more) */
+#search-results .sr-card .sr-act-row{
+  display:flex !important;
+  align-items:center !important;
+  gap:6px !important;
+  flex-shrink:0 !important;
+}
+#search-results .sr-card .sr-act-btn,
+#search-results .sr-card .rel-more-btn{
+  width:32px !important;
+  height:32px !important;
+  min-width:32px !important;
+  padding:0 !important;
+  border-radius:999px !important;
+  display:inline-flex !important;
+  align-items:center !important;
+  justify-content:center !important;
+  font-size:13px !important;
+  font-weight:700 !important;
+  background:rgba(255,255,255,.09) !important;
+  border:1px solid rgba(255,255,255,.18) !important;
+  color:var(--text) !important;
+  cursor:pointer !important;
+}
+#search-results .sr-card .sr-act-btn--dl{
+  color:#7dd3fc !important;
+  background:rgba(125,211,252,.14) !important;
+  border-color:rgba(125,211,252,.35) !important;
+}

@@ -606,8 +606,10 @@ function _renderSearchCard(item, svc) {
                 <div style="font-size:10px;color:var(--muted2);flex:1">${dateFmt}</div>
                 ${tcLabel}
               </div>
-              <div style="display:flex;gap:5px;align-items:center">
-                <button onclick="searchAddToQueue('${escJ(item.url)}','${escJ(item.title)}','${escJ(item.artist)}')" style="flex:1;padding:6px 0;background:var(--red);color:#fff;border:none;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--font)">${esc(t('btn.download'))}</button>
+              <div class="sr-act-row">
+                <button type="button" class="sr-act-btn" onclick="event.stopPropagation();${(canStream || _appleStream) ? _playClick : `openAlbumPage('${escJ(item.service)}','${escJ(item.id)}')`}" title="${esc(t('ck.listen_album'))}" aria-label="${esc(t('ck.listen_album'))}">▶</button>
+                <button type="button" class="sr-act-btn" onclick="event.stopPropagation();queueRelease('${escJ(item.service)}','${escJ(item.url || ('https://music.apple.com/us/album/_/' + item.id))}','${escJ(item.title)}','${escJ(item.artist)}','${escJ(item.artworkUrl||item.cover||'')}')" title="${esc(t('rl.queue_listen') !== 'rl.queue_listen' ? t('rl.queue_listen') : 'В плейлист')}" aria-label="В плейлист">+♫</button>
+                <button type="button" class="sr-act-btn sr-act-btn--dl" onclick="event.stopPropagation();searchAddToQueue('${escJ(item.url)}','${escJ(item.title)}','${escJ(item.artist)}')" title="${esc(t('btn.download'))}" aria-label="${esc(t('btn.download'))}">⬇</button>
                 ${_moreBtn}
               </div>
               ${_srMenu(_albumTracksRow)}
@@ -641,8 +643,10 @@ function _renderSearchCard(item, svc) {
             <div style="font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px">${item.artist_id
               ? `<span style="cursor:pointer" onclick="event.stopPropagation();openArtistPage('${esc(item.service)}','${escJ(item.artist_id)}')" title="${t('ck.discography')}" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${escapeHtml(item.artist)||''}</span>`
               : escapeHtml(item.artist||'')}${dateFmt ? ' · '+dateFmt : ''}</div>
-            <div style="display:flex;gap:5px;align-items:center">
-              <button onclick="searchAddToQueue('${escJ(item.url)}','${escJ(item.title)}','${escJ(item.artist)}')" style="flex:1;padding:6px 0;background:var(--red);color:#fff;border:none;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--font)">${esc(t('btn.download'))}</button>
+            <div class="sr-act-row">
+              <button type="button" class="sr-act-btn" onclick="event.stopPropagation();${(canStream && item.id) ? `playStreamTrack('${item.service}','${escJ(item.id)}','${escJ(item.title)}','${escJ(item.artist)}','${escJ(item.artworkUrl||item.cover||'')}')` : (item.preview ? `playPreview('${escJ(item.preview)}','${escJ(item.title)}','${escJ(item.artist)}','${escJ(item.cover||item.artworkUrl||'')}')` : `playRelease('${escJ(item.service)}','${escJ(item.url)}','${escJ(item.title)}','${escJ(item.artist)}','${escJ(item.artworkUrl||item.cover||'')}')`)}" title="${esc(t('ck.full_play'))}" aria-label="Слушать">▶</button>
+              <button type="button" class="sr-act-btn" onclick="event.stopPropagation();pqAddItems([{title:'${escJ(item.title)}',artist:'${escJ(item.artist)}',service:'${escJ(item.service)}',id:'${escJ(item.id||'')}',url:'${escJ(item.preview||'')}',cover:'${escJ(item.artworkUrl||item.cover||'')}'}])" title="В плейлист" aria-label="В плейлист">+♫</button>
+              <button type="button" class="sr-act-btn sr-act-btn--dl" onclick="event.stopPropagation();searchAddToQueue('${escJ(item.url)}','${escJ(item.title)}','${escJ(item.artist)}')" title="${esc(t('btn.download'))}" aria-label="${esc(t('btn.download'))}">⬇</button>
               ${_moreBtn}
             </div>
             ${_srMenu(_trkPlayRow)}
