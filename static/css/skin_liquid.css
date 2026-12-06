@@ -819,3 +819,50 @@ html[data-skin="liquid"] #fullscreen-player .fp-ctrl.fp-play[data-st="pause"]::b
 html[data-skin="liquid"] #fp-buffered{
   background:rgba(255,255,255,.18) !important;
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   LIQUID GLASS 60+ FPS OPTIMIZATION (Safari / WebKit GPU)
+   ═══════════════════════════════════════════════════════════════════════════ */
+html[data-skin="liquid"] :is(.view,.release-card,.album-card,.track-row,.queue-item,.gh-row,.fp-pill,.rel-cover-wrap){
+  will-change:auto !important;
+  contain:layout style paint;
+}
+html[data-skin="liquid"] :is(#fullscreen-player,#preview-player.visible,.lg-tab-pill,.mobile-tabbar){
+  will-change:transform,opacity !important;
+}
+/* Remove expensive per-card backdrop-filter on high-count repeated elements */
+html[data-skin="liquid"] :is(.release-card,.album-card,.queue-item,.track-row,.fp-pill,.fp-ctrl){
+  backdrop-filter:none !important;
+  -webkit-backdrop-filter:none !important;
+}
+html[data-skin="liquid"] :is(.release-card,.album-card,.queue-item,.track-row){
+  background:linear-gradient(145deg,rgba(255,255,255,.09) 0%,rgba(20,22,28,.86) 100%) !important;
+  animation:none !important;
+  box-shadow:0 4px 12px rgba(0,0,0,.2) !important;
+}
+/* Keep real blur only on the floating chrome bars */
+html[data-skin="liquid"] :is(.mobile-tabbar,#preview-player.visible,.rel-menu--open,.modal-box,.fp-sheet){
+  backdrop-filter:blur(12px) saturate(140%) !important;
+  -webkit-backdrop-filter:blur(12px) saturate(140%) !important;
+}
+/* Zero-latency #fullscreen-player <-> #preview-player collapse */
+html[data-skin="liquid"] #fullscreen-player{
+  transition:transform .24s cubic-bezier(.22,1,.36,1),opacity .2s ease !important;
+}
+html[data-skin="liquid"] #preview-player.visible{
+  display:flex !important;
+  visibility:visible !important;
+  transition:opacity .18s ease,transform .18s ease !important;
+}
+html[data-skin="liquid"] body.fp-open #preview-player.visible{
+  opacity:0 !important;
+  pointer-events:none !important;
+  transform:translate3d(0,8px,0) !important;
+}
+@keyframes lgViewInFast{
+  from{opacity:0;transform:translate3d(0,6px,0)}
+  to{opacity:1;transform:translate3d(0,0,0)}
+}
+html[data-skin="liquid"] .view.active{
+  animation:lgViewInFast .16s cubic-bezier(.22,1,.36,1) backwards !important;
+}
